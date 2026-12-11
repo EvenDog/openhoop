@@ -38,28 +38,75 @@ final class DesignCanvas: NSView {
     private var nodeJustAdded = false
     private var draggedHandle: (location: NodeLocation, outgoing: Bool)?   // a Bézier handle being dragged
     private var drawingHandle: Int?   // while tracing: the new draft node whose handles the drag is pulling out
-    private var shapeStart: Point?    // while dragging out a rectangle, ellipse or basic shape: where the drag began
+    private var shapeStart: Point?    // while drawing a rectangle, ellipse or basic shape: where the press or first click was
+    /// True after a click (no drag) that started a rectangle, ellipse or basic shape: the shape follows the pointer
+    /// until the next click puts it down.
+    private var shapeFollowsPointer = false
     private var freehandStroke: [Point]?   // while drawing with a Freehand tool: the points the pointer has passed through, in mm
-    /// True while a rectangle, ellipse or basic shape is being dragged out.
-    var isDraggingShape: Bool { shapeStart != nil }
-    /// Escape mid-drag: forgets the shape being dragged (or the freehand stroke), so moving on and letting go add nothing.
-    func cancelShapeDrag() { shapeStart = nil; freehandStroke = nil; needsDisplay = true }
+    /// True while a rectangle, ellipse or basic shape is being dragged out with the mouse held down (not while one
+    /// follows the pointer after a click).
+    var isDraggingShape: Bool { shapeStart != nil && !shapeFollowsPointer }
+    /// Escape mid-drag, or after a shape's first click: forgets the shape (or the freehand stroke), so moving on and
+    /// letting go or clicking add nothing.
+    func cancelShapeDrag() { shapeStart = nil; shapeFollowsPointer = false; freehandStroke = nil; needsDisplay = true }
+    /// Sizes the rectangle, ellipse or basic shape being drawn from `start` to `location` (in the view), as the draft:
+    /// none while it's under 1 mm across (still just a click). ⌘ keeps the shape even (a square, circle or regular
+    /// shape); ⇧ grows it out from `start`. Ellipses always grow from their center.
+    private func sizeShape(from start: Point, to location: NSPoint, flags: NSEvent.ModifierFlags) {
+        let shape = state.tool.draggedShape ?? .rectangle
+        let even = flags.contains(.command)
+        let box = ShapeGeometry.box(from: start, to: snapped(model(location)), even: even, fromCenter: shape == .ellipse || flags.contains(.shift))
+        let tooSmall = box.max.x - box.min.x < 1 || box.max.y - box.min.y < 1
+        state.draft = tooSmall ? [] : ShapeGeometry.nodes(shape, in: box, settings: Preferences.shared.shapes, keepProportions: even)
+        needsDisplay = true
+    }
     /// The markers shown on a selected object: where it starts and ends sewing, and a radial fill's center.
     private enum Marker { case start, end, center }
     private var draggedMarker: (object: UUID, kind: Marker)?   // a marker being dragged
     /// A resize handle being dragged (Select tool): which sides it moves (-1 left/bottom, 1 right/top, 0 neither), and
     /// the selection's box (mm) when the drag began.
     private var resizeDrag: (dx: Int, dy: Int, low: Point, high: Point)?
+    /// A rotate or skew drag: from just outside a corner (dx and dy both set, as for resizing) it turns the selection,
+    /// from a skew handle on a side it leans it. Also the selection's box (mm) when the drag began.
+    private var turnDrag: (dx: Int, dy: Int, low: Point, high: Point)?
+    /// The handle pointer showing now (HandleCursors.swift), or nil while the tool's own pointer shows.
+    private var shownHandleCursor: NSCursor?
+    /// How near a handle's middle (in points) the pointer must be to use it. Near a corner three zones meet (the
+    /// design, the corner square, and the rotate zone just outside), so a zone holds on a little once its pointer is
+    /// showing: the pointer then changes only when it clearly moves out, instead of flickering on a border. That's
+    /// called hysteresis. A press uses the same zones, so it always does what the pointer shows.
+    private var handleReach: CGFloat { shownHandleCursor == nil ? 6 : shownHandleCursor === HandleCursor.rotate ? 4 : 9 }
+    /// Where (on screen) a press landed on an object that was already selected. If the mouse comes up there without
+    /// moving, the handles switch between resize and rotate/skew.
+    private var clickAgainAt: CGPoint?
     /// A letter being moved with Edit Nodes: its lettering, its letter key, and its parts.
     private var letterDrag: (lettering: UUID, key: Int, parts: Set<UUID>)?
     /// An envelope handle being dragged with Edit Nodes: the lettering's recipe as the drag began, and the handle.
     private var envelopeDrag: (spec: LetteringSpec, handle: EnvelopeHandle)?
     private var artworkDrag: Int?   // adjusting the artwork: -1 moves it, 0…3 resizes from that corner
+    private var artworkTurnDrag: Int?   // turning the artwork from outside a corner (0…3), or leaning it by a side (4…7)
+    private var cropBox: (start: Point, end: Point)?   // while cropping: the box being dragged over the image (mm)
+    /// Drops a crop box being dragged (Esc).
+    func cancelCrop() { cropBox = nil; needsDisplay = true }
     private var hoopingDrag: Int?   // the hooping being dragged with the Hoopings tool
     private var zoomBox: (start: CGPoint, end: CGPoint)?   // the box being dragged with the Zoom Box tool, in canvas points
     private var selectBox: (start: CGPoint, end: CGPoint)?   // a box dragged from empty canvas with Select, in canvas points
     var measurement: (start: Point, end: Point)?   // the Measure tool's line, in mm; shown until the tool changes
-    private var measuring = false   // true while that line is being dragged
+    /// Where the Measure tool's line is up to: being dragged with the mouse held down; following the pointer after a
+    /// click (click, move, click); or the mouse is still down on the click that put its end down. Nil otherwise.
+    private enum MeasureStep { case dragging, following, placed }
+    private var measureStep: MeasureStep?
+    /// True after a Measure click (no drag): the line's end follows the pointer until the next click.
+    var measureFollowsPointer: Bool { measureStep == .following }
+    /// Escape while the line follows the pointer: forgets that line; the Measure tool stays on.
+    func cancelMeasuring() { measurement = nil; measureStep = nil; needsDisplay = true }
+    /// Moves the end of the Measure tool's line to `location` (in the view) and reads it out in the status bar.
+    private func moveMeasurementEnd(to location: NSPoint) {
+        guard let line = measurement else { return }
+        measurement = (line.start, angleTarget(from: line.start, to: snapped(model(location))))
+        state.status = "Measured " + Self.measurementText(from: line.start, to: measurement!.end, unit: Preferences.shared.unit)
+        needsDisplay = true
+    }
     // Edit Stitch: needle points being dragged (where the drag began, and the stitches before it), the stitches
     // as they'd be (shown while dragging), and a selection box being dragged.
     private var stitchDrag: (start: Point, sections: [StitchEdits.Section])?
@@ -71,8 +118,8 @@ final class DesignCanvas: NSView {
     /// A fill's stitch angle line (StitchAngleLine) being swung by an end with Edit Nodes: the fill, and where the
     /// pointer is (the angle reads out beside it).
     /// `slideFrom` is where the pointer pressed when the line itself (not an end) was grabbed: the drag moves the line
-    /// instead of turning it.
-    private var fillAngleDrag: (object: UUID, pointer: Point, slideFrom: Point?)?
+    /// instead of turning it. `anchor` is the end that stays put while the other one is swung.
+    private var fillAngleDrag: (object: UUID, pointer: Point, slideFrom: Point?, anchor: Point?)?
     /// A guide line being dragged: its place in the design's guides, which way it runs, whether it's being dragged out
     /// of a ruler (not added yet), and where the pointer is (its position reads out beside it).
     private var guideDrag: (index: Int, vertical: Bool, isNew: Bool, pointer: CGPoint)?
@@ -93,6 +140,25 @@ final class DesignCanvas: NSView {
     private enum PanelDropHint: Equatable { case dock(DockSide), float(CGPoint) }
     private var panelDropHint: PanelDropHint?
     private var pointer=Point(0,0)
+    /// True while ⌘ or Control is held: a line being drawn (a shape's next point, a stitch angle line, a measurement)
+    /// snaps to 15° steps from where it starts. Kept from each mouse event, and from `flagsChanged` so a press or
+    /// release of the key alone shows at once.
+    private var angleSnapHeld = false
+    /// True when `flags` hold a key that snaps lines to 15° steps: ⌘ or Control (either, since a keyboard may be set
+    /// up so its Control key sends ⌘).
+    private func snapsAngle(_ flags: NSEvent.ModifierFlags) -> Bool { !flags.isDisjoint(with: [.command, .control]) }
+    /// Where a line from `start` to `point` ends: `point` itself, or turned to the nearest 15° step while ⌘ or Control
+    /// is held.
+    private func angleTarget(from start: Point, to point: Point) -> Point { angleSnapHeld ? point.snappedToAngle(around: start) : point }
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        let held = snapsAngle(event.modifierFlags)
+        guard held != angleSnapHeld else { return }
+        angleSnapHeld = held
+        // A measurement following the pointer jumps to (or off) the step at once, without waiting for a move.
+        if measureStep == .following, state.tool == .measure, let window { moveMeasurementEnd(to: convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+        needsDisplay = true
+    }
     private var imageData: Data?
     private var image: NSImage?
     private var tracking: NSTrackingArea?
@@ -352,7 +418,7 @@ final class DesignCanvas: NSView {
     }
     /// Called whenever the tool changes: the Measure tool's line goes, and the pointer takes the new tool's shape.
     func toolDidChange() {
-        if state.tool != .measure { measurement = nil; measuring = false }
+        if state.tool != .measure { measurement = nil; measureStep = nil }
         hoveredGuide = nil; hoveredPick = nil; statusBeforeHint = nil
         window?.invalidateCursorRects(for: self); needsDisplay = true
     }
@@ -362,14 +428,30 @@ final class DesignCanvas: NSView {
     }
     /// ↔ for an up-and-down guide, ↕ for a side-to-side one.
     private func guideCursor(vertical: Bool) -> NSCursor { vertical ? .resizeLeftRight : .resizeUpDown }
+    /// The pointer the canvas wants right now: a handle's (rotate, resize, skew), ↔ or ↕ over or dragging a guide, a
+    /// pointing hand where a click carries on a shape, or else the tool's own.
+    private var wantedCursor: NSCursor {
+        if let cursor = shownHandleCursor { return cursor }
+        if let drag = guideDrag { return guideCursor(vertical: drag.vertical) }
+        if let over = hoveredGuide, let guides = state.design.guides, guides.indices.contains(over) { return guideCursor(vertical: guides[over].vertical) }
+        if hoveredPick != nil { return .pointingHand }
+        return toolCursor
+    }
+    /// Shows `wantedCursor`, and makes it the canvas's pointer for macOS too (resetCursorRects). That matters:
+    /// macOS puts a view's own pointer back whenever something in the window moves or changes, which here is on
+    /// every mouse move (the ruler marks follow the pointer, and the x/y readout changes). If the canvas's own pointer
+    /// were still the tool's, it would keep flicking back to it between moves.
+    private func showWantedCursor() {
+        wantedCursor.set()
+        window?.invalidateCursorRects(for: self)
+    }
     /// With Select, the pointer turns ↔ or ↕ over a guide wherever a drag would grab it (no object under it), and back
-    /// when it moves off. Cursor areas mustn't overlap the canvas's own (resetCursorRects), so the pointer is set
-    /// directly, only when it moves on or off a guide.
+    /// when it moves off.
     private func updateGuideCursor(at location: CGPoint) {
         let over = state.tool == .select && guideDrag == nil ? guide(near: location).flatMap { hit(model(location)) == nil ? $0 : nil } : nil
         guard over != hoveredGuide else { return }
         hoveredGuide = over
-        if let over { guideCursor(vertical: state.design.guides![over].vertical).set() } else { toolCursor.set() }
+        showWantedCursor()
     }
     /// With a drawing tool and nothing drawn yet, pointing at a place where a click picks up the selected shape (an end
     /// of a line or column, a point of a closed outline) fills in its marker, turns the pointer into a hand and says in
@@ -385,13 +467,10 @@ final class DesignCanvas: NSView {
             case .end(_, let fromStart): state.status = "Click to carry on ‘\(object.name)’ from its \(fromStart ? "start" : "end")."
             case .after: state.status = "Click to add points to ‘\(object.name)’ between this point and the next one (marked)."
             }
-            NSCursor.pointingHand.set()
-        } else {
-            if let saved = statusBeforeHint { state.status = saved; statusBeforeHint = nil }
-            toolCursor.set()
-        }
+        } else if let saved = statusBeforeHint { state.status = saved; statusBeforeHint = nil }
+        showWantedCursor()
     }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: toolCursor) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: wantedCursor) }
     /// The grid lines' color: the custom one from Settings, or automatically light lines on dark cloth and dark lines
     /// on light cloth. The default linen (no fabric color) follows light or dark mode, as it always has.
     static func gridColor(fabric: Int?, custom: Int?, opacity: Double?) -> NSColor {
@@ -427,10 +506,35 @@ final class DesignCanvas: NSView {
             number.draw(at: CGPoint(x: badge.midX - number.size().width / 2, y: badge.midY - number.size().height / 2))
         }
     }
-    /// The reference image's rectangle on screen.
-    func artworkRect(_ artwork: Artwork) -> CGRect {
-        CGRect(x: screen(artwork.center).x - artwork.width * state.zoom / 2, y: screen(artwork.center).y - artwork.height * state.zoom / 2, width: artwork.width * state.zoom, height: artwork.height * state.zoom)
+    /// The reference image's outline on screen: a rectangle, or the slanted shape a turned or skewed image takes.
+    func artworkOutline(_ artwork: Artwork) -> NSBezierPath {
+        let corners = artwork.corners.map(screen), outline = NSBezierPath()
+        outline.move(to: corners[0]); for corner in corners.dropFirst() { outline.line(to: corner) }; outline.close()
+        return outline
     }
+    /// The image's skew handles on screen: the middles of its own bottom, right, top and left sides (handles 4…7 in
+    /// `Artwork.turned`).
+    private func artworkSideHandles(_ artwork: Artwork) -> [CGPoint] {
+        let corners = artwork.corners
+        return (0..<4).map { screen((corners[$0] + corners[($0 + 1) % 4]) * 0.5) }
+    }
+    /// Which corner of the reference image (0…3, as in `Artwork.corners`) the pointer is just outside, with Move &
+    /// Size Artwork: within 24 points of it but off its handle and off the image. A drag there rotates the image.
+    /// While ↻ shows, the zone holds on 4 points further out and 3 points onto the image (see `handleReach`).
+    private func artworkRotateCorner(at location: CGPoint) -> Int? {
+        let holding = shownHandleCursor === HandleCursor.rotate
+        guard state.tool == .artwork, !state.croppingArtwork, let artwork = state.design.artwork, artwork.visible, !artworkContains(artwork, location, inset: holding ? 3 : 0) else { return nil }
+        let corners = artwork.corners.map(screen), reach = artworkHandleReach, outer: CGFloat = holding ? 28 : 24
+        return corners.indices.first { let distance = hypot(corners[$0].x - location.x, corners[$0].y - location.y); return distance > reach && distance <= outer }
+    }
+    /// True when `location` (on screen) is on the image, at least `inset` points in from its edges (measured along
+    /// its own sides).
+    private func artworkContains(_ artwork: Artwork, _ location: CGPoint, inset: CGFloat) -> Bool {
+        let own = artwork.local(model(location)), margin = Double(inset) / state.zoom
+        return abs(own.x) < artwork.width / 2 - margin && abs(own.y) < artwork.height / 2 - margin
+    }
+    /// The reference image's handles are bigger than a selection's (9 points), and hold on the same way.
+    private var artworkHandleReach: CGFloat { shownHandleCursor == nil ? 9 : shownHandleCursor === HandleCursor.rotate ? 7 : 12 }
 
 
     override func draw(_ dirtyRect: NSRect) {
@@ -464,15 +568,37 @@ final class DesignCanvas: NSView {
         func drawArtwork() {
             guard let artwork = design.artwork, artwork.visible else { return }
             if imageData != artwork.data { imageData = artwork.data; image = NSImage(data: artwork.data) }
-            let rect = CGRect(x: screen(artwork.center).x - artwork.width * state.zoom / 2, y: screen(artwork.center).y - artwork.height * state.zoom / 2, width: artwork.width * state.zoom, height: artwork.height * state.zoom)
-            image?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: state.artworkOpacityPreview ?? artwork.opacity)   // live while its slider is dragged
-            // While adjusting it, the image gets a frame and corner handles.
+            // Drawn level round its own center, with the drawing turned, flipped or leaned by the image's two arrows
+            // (an affine transform: each point goes to x times one arrow plus y times the other).
+            let axes = artwork.axes, middle = screen(artwork.center)
+            NSGraphicsContext.saveGraphicsState()
+            let placing = NSAffineTransform()
+            placing.transformStruct = NSAffineTransformStruct(m11: axes.x.x, m12: axes.x.y, m21: axes.y.x, m22: axes.y.y, tX: middle.x, tY: middle.y)
+            placing.concat()
+            let rect = CGRect(x: -artwork.width * state.zoom / 2, y: -artwork.height * state.zoom / 2, width: artwork.width * state.zoom, height: artwork.height * state.zoom)
+            // A cropped image draws just its shown part (NSImage counts from its bottom-left corner, as crops do).
+            let source = artwork.crop.map { crop in image.map { CGRect(x: crop.left * $0.size.width, y: crop.bottom * $0.size.height, width: (crop.right - crop.left) * $0.size.width, height: (crop.top - crop.bottom) * $0.size.height) } ?? .zero } ?? .zero
+            image?.draw(in: rect, from: source, operation: .sourceOver, fraction: state.artworkOpacityPreview ?? artwork.opacity)   // live while its slider is dragged
+            NSGraphicsContext.restoreGraphicsState()
+            // While adjusting it, the image gets a frame and squares on its corners that resize it; once it's clicked,
+            // diamonds on its sides lean it. While it's rotated, a cross marks the middle it turns about.
             if state.tool == .artwork {
-                Theme.Canvas.handle.setStroke(); let frame = NSBezierPath(rect: rect); frame.lineWidth = 1.5; frame.stroke()
-                for corner in artwork.corners.map(screen) {
-                    let knob = NSBezierPath(rect: CGRect(x: corner.x - 5, y: corner.y - 5, width: 10, height: 10))
+                Theme.Canvas.handle.setStroke(); let frame = artworkOutline(artwork); frame.lineWidth = 1.5; frame.stroke()
+                // While cropping there are no handles, just the box being dragged, along the image's own sides.
+                if state.croppingArtwork {
+                    if let box = cropBox, let kept = artwork.cropped(from: box.start, to: box.end) {
+                        let outline = artworkOutline(kept)
+                        NSColor.white.withAlphaComponent(0.25).setFill(); outline.fill()
+                        Theme.Canvas.handle.setStroke(); outline.lineWidth = 2; outline.setLineDash([6, 4], count: 2, phase: 0); outline.stroke()
+                    }
+                    return
+                }
+                for p in artwork.corners.map(screen) {
+                    let knob = NSBezierPath(rect: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
                     NSColor.white.setFill(); knob.fill(); Theme.Canvas.handle.setStroke(); knob.lineWidth = 1.5; knob.stroke()
                 }
+                if state.artworkSkewHandles { for p in artworkSideHandles(artwork) { drawSkewHandle(p, color: Theme.Canvas.handle) } }
+                if let handle = artworkTurnDrag, handle < 4 { drawPivot(middle) }
             }
         }
         let artworkLayer = state.artworkOnTop ? design.objects.count : design.artworkLayer   // on top: over every object
@@ -656,7 +782,8 @@ final class DesignCanvas: NSView {
                     }
                 }
             }
-            // A fill's stitch angle shows as a line across it with Edit Nodes; dragging an end turns the stitches.
+            // A fill's stitch angle shows as a line across it with Edit Nodes; dragging an end turns the stitches, while
+            // the other end stays put.
             if selected && state.tool == .node && !object.locked && object.lettering == nil, let ends = StitchAngleLine.ends(of: object) {
                 drawAngleLine(ends.0, ends.1, selected: fillAngleDrag?.object == object.id)
             }
@@ -688,6 +815,13 @@ final class DesignCanvas: NSView {
                 }
                 if state.tool == .satin {drawLabel("\(index/2+1)\(index%2==0 ? "L":"R")",at:CGPoint(x:p.x+5,y:p.y+5),size:9)}
             }
+            // Holding ⌘ or Control: a dashed line from the last point shows where a click puts the next one, in 15° steps.
+            if angleSnapHeld, state.tool.draws, let last = state.draft.last?.point {
+                let end = angleTarget(from: last, to: snapped(pointer)), line = NSBezierPath()
+                line.move(to: screen(last)); line.line(to: screen(end)); line.setLineDash([4, 3], count: 2, phase: 0)
+                Theme.Canvas.handle.setStroke(); line.lineWidth = 1.2; line.stroke()
+                drawAngleReading(last, end, at: end)
+            }
         }
         let hoopSize = Preferences.shared.unit.size(design.hoop.width, design.hoop.height, decimals: Preferences.shared.unit == .inches ? 1 : 0)
         if multi {
@@ -699,7 +833,9 @@ final class DesignCanvas: NSView {
         }
         if state.tool == .measure, let line = measurement { drawMeasurement(line) }
         if state.tool == .stitchEdit { drawStitchEdit() }
-        if state.tool == .addAngles, let start = state.angleStart { drawAngleLine(start, pointer); drawAngleReading(start, pointer, at: pointer) }   // the line being added follows the pointer
+        if state.tool == .addAngles, let start = state.angleStart {   // the line being added follows the pointer (in 15° steps with ⌘ or Control)
+            let end = angleTarget(from: start, to: pointer); drawAngleLine(start, end); drawAngleReading(start, end, at: end)
+        }
         // While a stitch angle line is dragged, its angle shows beside the pointer.
         // The line may be gone if the design changed under the drag (an undo while the mouse is held down).
         if let drag = angleDrag, let lines = (preview ?? state.design).objects.first(where: { $0.id == drag.object })?.settings.angleLines,
@@ -710,7 +846,10 @@ final class DesignCanvas: NSView {
         if let drag = fillAngleDrag, drag.slideFrom == nil, let object = (preview ?? state.design).objects.first(where: { $0.id == drag.object }),
            let ends = StitchAngleLine.ends(of: object) { drawAngleReading(ends.0, ends.1, at: drag.pointer) }
         // The route has no resize handles: they'd cover its numbers.
-        if state.tool == .select && !state.hasVersionMismatch && !routeShown, let box = selectionBox(in: design) { drawResizeHandles(box) }
+        if state.tool == .select && !state.hasVersionMismatch && !routeShown, let box = selectionBox(in: design) {
+            drawResizeHandles(box, skew: state.skewHandles)
+        }
+        if let drag = turnDrag, drag.dx != 0 && drag.dy != 0 { drawPivot(screen((drag.low + drag.high) * 0.5)) }   // while rotating
         if state.tool == .node { for envelope in envelopes(in: design) { drawEnvelope(envelope.spec) } }
         if state.tool == .node { for letter in letterHandles(in: design) { drawLetterHandle(letter.point, active: letterDrag?.key == letter.key && letterDrag?.lettering == letter.lettering) } }
         if state.tool == .branch, let start = state.branchPoints.first { drawMarker(start, label: "Branch start", color: Theme.Canvas.entry) }
@@ -1035,12 +1174,78 @@ final class DesignCanvas: NSView {
         (active ? Theme.Canvas.selection : NSColor.white).setFill(); diamond.fill()
         Theme.Canvas.selection.setStroke(); diamond.lineWidth = 1.5; diamond.stroke()
     }
-    /// The resize handles: small dark squares with a white edge, so they show on any thread or fabric.
-    private func drawResizeHandles(_ box: CGRect) {
+    /// The resize handles: small dark squares with a white edge, so they show on any thread or fabric. With `skew`,
+    /// the ones on the sides are skew diamonds instead.
+    private func drawResizeHandles(_ box: CGRect, skew: Bool = false) {
         for handle in resizeHandles(box) {
+            if skew && (handle.dx == 0 || handle.dy == 0) { drawSkewHandle(handle.point); continue }
             let square = NSBezierPath(rect: CGRect(x: handle.point.x - 3.5, y: handle.point.y - 3.5, width: 7, height: 7))
             NSColor(white: 0.2, alpha: 1).setFill(); square.fill(); NSColor.white.setStroke(); square.lineWidth = 1; square.stroke()
         }
+    }
+    /// The point something turns around while it's rotated: a ring and cross, with a white edge so it shows on
+    /// dark thread.
+    private func drawPivot(_ c: CGPoint) {
+        let pivot = NSBezierPath(ovalIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8))
+        pivot.move(to: CGPoint(x: c.x - 7, y: c.y)); pivot.line(to: CGPoint(x: c.x + 7, y: c.y))
+        pivot.move(to: CGPoint(x: c.x, y: c.y - 7)); pivot.line(to: CGPoint(x: c.x, y: c.y + 7))
+        NSColor.white.setStroke(); pivot.lineWidth = 3; pivot.stroke()
+        NSColor(white: 0.2, alpha: 1).setStroke(); pivot.lineWidth = 1.2; pivot.stroke()
+    }
+    /// A skew handle: a diamond, white with a dark edge.
+    private func drawSkewHandle(_ p: CGPoint, color: NSColor = NSColor(white: 0.2, alpha: 1)) {
+        let shape = NSBezierPath()
+        shape.move(to: CGPoint(x: p.x, y: p.y + 5)); shape.line(to: CGPoint(x: p.x + 5, y: p.y)); shape.line(to: CGPoint(x: p.x, y: p.y - 5)); shape.line(to: CGPoint(x: p.x - 5, y: p.y)); shape.close()
+        NSColor.white.setFill(); shape.fill(); color.setStroke(); shape.lineWidth = 1.5; shape.stroke()
+    }
+    /// Which corner of the selection the pointer is just outside, where a drag rotates: within 22 points of a corner
+    /// handle but not on it, and not over the selection's box. Nil anywhere else, or when nothing can be rotated.
+    /// While ↻ shows, the zone holds on 4 points further out and 3 points into the box (see `handleReach`).
+    private func rotateCorner(at location: CGPoint) -> (dx: Int, dy: Int)? {
+        let holding = shownHandleCursor === HandleCursor.rotate
+        guard state.tool == .select, !state.hasVersionMismatch, !routeShown, let box = selectionBox(in: state.design),
+              !(holding ? box.insetBy(dx: 3, dy: 3) : box).contains(location) else { return nil }
+        let reach = handleReach, outer: CGFloat = holding ? 26 : 22
+        return resizeHandles(box).first { handle in
+            let distance = hypot(handle.point.x - location.x, handle.point.y - location.y)
+            return handle.dx != 0 && handle.dy != 0 && distance > reach && distance <= outer
+        }.map { ($0.dx, $0.dy) }
+    }
+    /// The pointer for the handle under `location` with Select, showing what a drag there does: a curved double
+    /// arrow just outside a corner (rotate), a diagonal arrow on a corner square (resize), ↔ or ↕ on a side square
+    /// (stretch) or ⇄ on a skew diamond. Nil anywhere else.
+    func handleCursor(at location: CGPoint) -> NSCursor? {
+        if state.tool == .artwork { return artworkHandleCursor(at: location) }
+        guard state.tool == .select, !state.hasVersionMismatch, !routeShown, let box = selectionBox(in: state.design) else { return nil }
+        let reach = handleReach
+        if let handle = resizeHandles(box).first(where: { hypot($0.point.x - location.x, $0.point.y - location.y) <= reach }) {
+            if handle.dx != 0 && handle.dy != 0 { return HandleCursor.diagonal(rising: handle.dx == handle.dy) }
+            if state.skewHandles { return handle.dy != 0 ? HandleCursor.skewSideways : HandleCursor.skewUpDown }
+            return handle.dx != 0 ? .resizeLeftRight : .resizeUpDown
+        }
+        return rotateCorner(at: location) != nil ? HandleCursor.rotate : nil
+    }
+    /// The same for the reference image with Move & Size Artwork. Its corners and sides turn with it, so a corner's
+    /// arrow follows which way the corner lies from the middle, and a side's ⇄ or ⇅ which way the side runs.
+    private func artworkHandleCursor(at location: CGPoint) -> NSCursor? {
+        guard let artwork = state.design.artwork, artwork.visible, !state.croppingArtwork else { return nil }   // cropping shows no handles
+        let corners = artwork.corners.map(screen), middle = screen(artwork.center)
+        let reach = artworkHandleReach
+        func near(_ p: CGPoint) -> Bool { hypot(p.x - location.x, p.y - location.y) <= reach }
+        if let corner = corners.first(where: near) { return HandleCursor.diagonal(rising: (corner.x - middle.x) * (corner.y - middle.y) > 0) }
+        if state.artworkSkewHandles, let side = artworkSideHandles(artwork).firstIndex(where: near) {
+            let a = corners[side], b = corners[(side + 1) % 4]
+            return abs(b.x - a.x) >= abs(b.y - a.y) ? HandleCursor.skewSideways : HandleCursor.skewUpDown
+        }
+        return artworkRotateCorner(at: location) != nil ? HandleCursor.rotate : nil
+    }
+    /// Shows the handle's pointer while the pointer is over one, and the tool's pointer again once it moves off.
+    private func updateHandleCursor(at location: CGPoint) {
+        guard turnDrag == nil, resizeDrag == nil, artworkTurnDrag == nil, artworkDrag == nil else { return }   // during a drag the pointer stays what it was
+        let cursor = handleCursor(at: location)
+        guard cursor !== shownHandleCursor else { return }
+        shownHandleCursor = cursor
+        showWantedCursor()
     }
     /// While reviewing: the way from where the step before ended (a faint ×) to this step's start, dashed, with what
     /// happens on the way beside it, such as "Trim, then 18.6 mm".
@@ -1252,7 +1457,9 @@ final class DesignCanvas: NSView {
     }
     override func mouseDown(with event: NSEvent) {
         state.focusCanvas()
+        angleSnapHeld = snapsAngle(event.modifierFlags)
         dragRevision = state.revision
+        clickAgainAt = nil
         let location = convert(event.locationInWindow, from: nil)
         if state.tool == .zoomBox { zoomBox = (location, location); return }   // zooming works in older projects too
         // Dragging out of a ruler adds a guide: down from the top ruler a horizontal one, right from the left ruler a
@@ -1261,9 +1468,18 @@ final class DesignCanvas: NSView {
         if rulersShown && inTopRuler != inLeftRuler {
             guard !state.hasVersionMismatch else { return }
             guideDrag = ((state.design.guides ?? []).count, inLeftRuler, true, location); dragSnapshot = state.design
-            guideCursor(vertical: inLeftRuler).set(); return
+            showWantedCursor(); return
         }
-        if state.tool == .measure { let point = snapped(model(location)); measurement = (point, point); measuring = true; needsDisplay = true; return }
+        if state.tool == .measure {
+            if measureStep == .following, let line = measurement {
+                // The second click of click, move, click puts the line's end down where the pointer is. One right on
+                // top of the first click (under 3 screen points away) is ignored, and the line keeps following.
+                let point = snapped(model(location))
+                guard line.start.distance(to: point) * state.zoom >= 3 else { return }
+                moveMeasurementEnd(to: location); measureStep = .placed; return
+            }
+            let point = snapped(model(location)); measurement = (point, point); measureStep = .dragging; needsDisplay = true; return
+        }
         if state.tool == .text { state.addLettering(at: snapped(model(location))); return }
         if state.tool == .branch { state.addBranchPoint(snapped(model(location))); return }
         if state.tool == .scatter { return }   // its choices are all in Properties
@@ -1287,13 +1503,19 @@ final class DesignCanvas: NSView {
             angleDrag = (angle.object, angle.index, end, snapped(p)); dragSnapshot = state.design
             needsDisplay = true; return
         }
-        if state.tool == .addAngles || state.tool == .removeAngles { state.clickForAngle(snapped(model(location)), reach: 9 / state.zoom); return }
-        // With Edit Nodes, grabbing an end of a selected fill's stitch angle line starts swinging it (nodes and handles
-        // still come first).
+        if state.tool == .addAngles || state.tool == .removeAngles {
+            let point = snapped(model(location))
+            state.clickForAngle(state.tool == .addAngles ? state.angleStart.map { angleTarget(from: $0, to: point) } ?? point : point, reach: 9 / state.zoom); return
+        }
+        // With Edit Nodes, grabbing an end of a selected fill's stitch angle line starts swinging it around its other
+        // end (nodes and handles still come first). A double-click puts the line back across the shape.
         if state.tool == .node, !state.hasVersionMismatch, nearestNode(model(location)) == nil, nearestHandle(model(location)) == nil,
-           let fill = fillAngleEnd(near: model(location)) {
-            fillAngleDrag = (fill, model(location), nil); dragSnapshot = state.design
-            state.status = "Drag to turn the stitches · let go to keep the new angle"
+           let fill = fillAngleEnd(near: model(location)),
+           let ends = state.design.objects.first(where: { $0.id == fill }).flatMap(StitchAngleLine.ends(of:)) {
+            if event.clickCount == 2 { resetFillAngleLine(fill); return }
+            let p = model(location), anchor = ends.0.distance(to: p) < ends.1.distance(to: p) ? ends.1 : ends.0   // the end not grabbed
+            fillAngleDrag = (fill, p, nil, anchor); dragSnapshot = state.design
+            state.status = "Drag to turn the stitches · the other end stays put · ⌘ or ⇧ for 15° steps · let go to keep the new angle"
             needsDisplay = true; return
         }
         guard !state.hasVersionMismatch else { return }
@@ -1305,17 +1527,28 @@ final class DesignCanvas: NSView {
             // Closed Shape tool) picks it up there, to draw more points into it.
             if state.draft.isEmpty, let pick = continuePick(near: location) {
                 // The hover hint is done with: the status line now explains continuing, and the marker gives way to the drawing.
-                hoveredPick = nil; statusBeforeHint = nil; toolCursor.set()
+                hoveredPick = nil; statusBeforeHint = nil; showWantedCursor()
                 switch pick {
                 case .end(let id, let fromStart): state.continueDrawing(id, fromStart: fromStart)
                 case .after(let id, let index): state.drawInto(id, after: index)
                 }
                 return
             }
-            state.addDraftPoint(point, smooth: event.modifierFlags.contains(.control), reach: 3 / state.zoom)   // 3 screen points
+            // Holding ⌘ or Control puts the point on the nearest 15° step from the last one, for straight lines.
+            let placed = state.draft.last.map { angleTarget(from: $0.point, to: point) } ?? point
+            state.addDraftPoint(placed, smooth: false, reach: 3 / state.zoom)   // 3 screen points
             drawingHandle = state.draft.count - 1; return
         }
-        if state.tool.dragsShape { shapeStart = point; return }
+        if state.tool.dragsShape {
+            // The second click of click, move, click puts the shape down where the pointer is. One too close to the
+            // first click to make a shape is ignored, and the shape keeps following.
+            if shapeFollowsPointer, let start = shapeStart {
+                sizeShape(from: start, to: location, flags: event.modifierFlags)
+                guard !state.draft.isEmpty else { return }
+                cancelShapeDrag(); state.finishShape(state.tool.draggedShape ?? .rectangle); return
+            }
+            shapeStart = point; return
+        }
         // Freehand ignores Snap: a stroke pulled onto grid points would be jagged.
         if state.tool.freehand { freehandStroke = [model(location)]; state.draft = [PathNode(model(location))]; return }
         if state.tool == .pan { screenStart = location; panStart = pan; return }
@@ -1330,11 +1563,18 @@ final class DesignCanvas: NSView {
             needsDisplay = true; return
         }
         if state.tool == .artwork {
-            // A corner handle resizes; anywhere on the image moves it; elsewhere nothing happens.
+            // A corner handle resizes; just outside a corner rotates; once the image is clicked, a side's diamond
+            // leans it. Anywhere on the image moves it, and a click there without moving shows or hides the diamonds.
+            // Elsewhere nothing happens.
             guard let artwork = state.design.artwork, artwork.visible else { return }
-            let corners = artwork.corners.map(screen)
-            if let corner = corners.indices.first(where: { hypot(corners[$0].x - location.x, corners[$0].y - location.y) <= 9 }) { artworkDrag = corner }
-            else if artworkRect(artwork).contains(location) { artworkDrag = -1 } else { return }
+            if state.croppingArtwork { cropBox = (model(location), model(location)); return }   // a box starts anywhere
+            let reach = artworkHandleReach
+            func near(_ p: CGPoint) -> Bool { hypot(p.x - location.x, p.y - location.y) <= reach }
+            let sides = state.artworkSkewHandles ? artworkSideHandles(artwork) : []
+            if let corner = artwork.corners.map(screen).firstIndex(where: near) { artworkDrag = corner }
+            else if let side = sides.firstIndex(where: near) { artworkTurnDrag = 4 + side }
+            else if let corner = artworkRotateCorner(at: location) { artworkTurnDrag = corner }
+            else if artworkOutline(artwork).contains(location) { artworkDrag = -1; clickAgainAt = location } else { return }
             dragStart = model(location); dragSnapshot = state.design; return
         }
         // Markers sit on top of everything, so grabbing one wins over setting a new point. (Edit Nodes grabs them further
@@ -1343,10 +1583,19 @@ final class DesignCanvas: NSView {
             draggedMarker = marker; dragStart = point; dragSnapshot = state.design; return
         }
         // A resize handle round the selection: dragging it resizes the selection from the opposite side or corner.
+        // With the rotate and skew handles showing, a corner turns it and a side leans it instead.
         if state.tool == .select, !state.hasVersionMismatch, !routeShown, let box = selectionBox(in: state.design),
-           let handle = resizeHandles(box).first(where: { hypot($0.point.x - location.x, $0.point.y - location.y) <= 6 }) {
-            resizeDrag = (handle.dx, handle.dy, model(CGPoint(x: box.minX, y: box.minY)), model(CGPoint(x: box.maxX, y: box.maxY)))
-            dragStart = point; dragSnapshot = state.design; return
+           let handle = resizeHandles(box).first(where: { hypot($0.point.x - location.x, $0.point.y - location.y) <= handleReach }) {
+            let low = model(CGPoint(x: box.minX, y: box.minY)), high = model(CGPoint(x: box.maxX, y: box.maxY))
+            let side = handle.dx == 0 || handle.dy == 0
+            if state.skewHandles && side { turnDrag = (handle.dx, handle.dy, low, high); dragStart = model(location) }   // leaning ignores Snap
+            else { resizeDrag = (handle.dx, handle.dy, low, high); dragStart = point }
+            dragSnapshot = state.design; return
+        }
+        // Just outside a corner, a drag rotates the selection round the middle of its box.
+        if let corner = rotateCorner(at: location), let box = selectionBox(in: state.design) {
+            turnDrag = (corner.dx, corner.dy, model(CGPoint(x: box.minX, y: box.minY)), model(CGPoint(x: box.maxX, y: box.maxY)))
+            dragStart = model(location); dragSnapshot = state.design; return
         }
         if state.tool == .entryExit { setEntryOrExit(at: point, exit: event.modifierFlags.contains(.option)); return }
         pointer=point
@@ -1381,16 +1630,18 @@ final class DesignCanvas: NSView {
             guard let node=added.node else{state.edit("Add Rung"){$0=added.design};return}
             dragSnapshot=added.design;preview=added.design;draggedNode=node;dragStart=point;nodeJustAdded=true;return
         }
-        // Pressing on the stitch angle line itself (between its ends) picks it up to move it somewhere else.
+        // Pressing on the stitch angle line itself (between its ends) picks it up to move it somewhere else; a
+        // double-click puts it back across the shape.
         if state.tool == .node, !state.hasVersionMismatch, let fill = fillAngleLine(near: model(location)) {
-            fillAngleDrag = (fill, model(location), model(location)); dragSnapshot = state.design
+            if event.clickCount == 2 { resetFillAngleLine(fill); return }
+            fillAngleDrag = (fill, model(location), model(location), nil); dragSnapshot = state.design
             state.status = "Drag to move the stitch angle line · drag one of its ends to turn the stitches"
             needsDisplay = true; return
         }
         // With Select, a guide can be grabbed wherever no object is under the pointer.
         if state.tool == .select, !state.hasVersionMismatch, hit(point) == nil, let index = guide(near: location) {
             guideDrag = (index, state.design.guides![index].vertical, false, location); dragSnapshot = state.design
-            guideCursor(vertical: state.design.guides![index].vertical).set()
+            showWantedCursor()
             state.status = "Drag the guide · let go over its ruler to remove it"; return
         }
         if let object = hit(point) {
@@ -1403,6 +1654,8 @@ final class DesignCanvas: NSView {
                 state.select(object.id); DispatchQueue.main.async { AppDelegate.shared.perform(.editLettering) }; return
             }
             let single = event.modifierFlags.contains(.option)   // Option-click picks one member of a group
+            // A plain click on what's already selected may switch its handles (decided on mouse up, if it didn't move).
+            if state.tool == .select, !adding(event), !single, state.selection.contains(object.id) { clickAgainAt = location }
             if adding(event) { state.select(object.id, extend: true, single: single) }
             else if !state.selection.contains(object.id) || single { state.select(object.id, single: single) }
             dragStart = point; dragSnapshot = state.design
@@ -1431,14 +1684,16 @@ final class DesignCanvas: NSView {
             if let node=added.node{state.selectedNode=node;state.status="Curve node added · drag it and the edge bends smoothly through it"}
         }
     }
-    override func mouseMoved(with event:NSEvent){pointer=model(convert(event.locationInWindow,from:nil));state.pointer.position=pointer;moveRulerMarks(to:convert(event.locationInWindow,from:nil));if state.angleStart != nil{needsDisplay=true};updateGuideCursor(at:convert(event.locationInWindow,from:nil));updateContinueHover(at:convert(event.locationInWindow,from:nil))}
+    override func mouseMoved(with event:NSEvent){angleSnapHeld=snapsAngle(event.modifierFlags);pointer=model(convert(event.locationInWindow,from:nil));state.pointer.position=pointer;if shapeFollowsPointer,let start=shapeStart,state.tool.dragsShape{sizeShape(from:start,to:convert(event.locationInWindow,from:nil),flags:event.modifierFlags)};if measureStep == .following,state.tool == .measure{moveMeasurementEnd(to:convert(event.locationInWindow,from:nil))};moveRulerMarks(to:convert(event.locationInWindow,from:nil));if state.angleStart != nil || (angleSnapHeld && state.tool.draws && !state.draft.isEmpty){needsDisplay=true};updateGuideCursor(at:convert(event.locationInWindow,from:nil));updateHandleCursor(at:convert(event.locationInWindow,from:nil));updateContinueHover(at:convert(event.locationInWindow,from:nil))}
     override func mouseExited(with event: NSEvent) { state.pointer.position = nil; hoveredGuide = nil; moveRulerMarks(to: nil); updateContinueHover(at: nil) }
     override func mouseDragged(with event: NSEvent) {
         let location = convert(event.locationInWindow, from: nil)
+        angleSnapHeld = snapsAngle(event.modifierFlags)
         state.pointer.position = model(location); moveRulerMarks(to: location)
         if let start = screenStart { pan = CGPoint(x: panStart.x + location.x - start.x, y: panStart.y + location.y - start.y); needsDisplay = true; return }
         if let box = zoomBox { zoomBox = (box.start, location); needsDisplay = true; return }
         if let box = selectBox { selectBox = (box.start, location); needsDisplay = true; return }
+        if let box = cropBox { cropBox = (box.start, model(location)); needsDisplay = true; return }
         if state.tool == .paintStitches { state.paintPatch(at: model(location)); return }   // dragging paints every part it crosses
         if dropDragIfDesignChanged() { return }
         if let drag = guideDrag, var next = dragSnapshot {
@@ -1458,40 +1713,29 @@ final class DesignCanvas: NSView {
         if let drag = angleDrag, var next = dragSnapshot, let i = next.objects.firstIndex(where: { $0.id == drag.object }),
            var line = next.objects[i].digitizing?.angleLines?[drag.index] {
             let delta = snapped(model(location)) - drag.start
-            if let end = drag.end { line[end] = line[end] + delta } else { line = line.map { $0 + delta } }
+            if let end = drag.end { line[end] = angleTarget(from: line[1 - end], to: line[end] + delta) } else { line = line.map { $0 + delta } }
             next.objects[i].digitizing?.angleLines?[drag.index] = line
             preview = next; needsDisplay = true; return
         }
         if let drag = fillAngleDrag, var next = dragSnapshot, let i = next.objects.firstIndex(where: { $0.id == drag.object }) {
             if let from = drag.slideFrom, let center = StitchAngleLine.center(of: next.objects[i]) {
                 next.objects[i].digitizing?.angleLineCenter = snapped(center + (model(location) - from))   // only where it's drawn
-            } else {
-                let angle = StitchAngleLine.angle(of: next.objects[i], toward: model(location))
-                next.objects[i].digitizing?.angle = angle
+            } else if let anchor = drag.anchor {
+                // The grabbed end follows the pointer; ⌘, Control or ⇧ (as for the rotate handles) turns it in 15° steps.
+                let step = angleSnapHeld || event.modifierFlags.contains(.shift)
+                StitchAngleLine.swing(&next.objects[i], from: anchor, to: step ? model(location).snappedToAngle(around: anchor) : model(location))
             }
-            fillAngleDrag = (drag.object, model(location), drag.slideFrom); preview = next; needsDisplay = true; return
+            fillAngleDrag = (drag.object, model(location), drag.slideFrom, drag.anchor); preview = next; needsDisplay = true; return
         }
-        if measuring, let line = measurement {
-            measurement = (line.start, snapped(model(location)))
-            state.status = "Measured " + Self.measurementText(from: line.start, to: measurement!.end, unit: Preferences.shared.unit)
-            needsDisplay = true; return
-        }
+        if measureStep == .dragging { moveMeasurementEnd(to: location); return }
+        if measureStep == .placed { return }   // the click that put the line down: a wobble doesn't move it
         if freehandStroke != nil {
             // The stroke follows the pointer; points closer than 0.1 mm are skipped (finishing smooths it anyway).
             let p = model(location)
             if freehandStroke!.last.map({ $0.distance(to: p) >= 0.1 }) ?? true { freehandStroke!.append(p); state.draft.append(PathNode(p)) }
             needsDisplay = true; return
         }
-        if let start = shapeStart {
-            // ⌘ keeps the shape even (a square, circle or regular shape); ⇧ grows it out
-            // from where the drag began. Ellipses always grow from their center.
-            let shape = state.tool.draggedShape ?? .rectangle
-            let even = event.modifierFlags.contains(.command)
-            let box = ShapeGeometry.box(from: start, to: snapped(model(location)), even: even, fromCenter: shape == .ellipse || event.modifierFlags.contains(.shift))
-            let tooSmall = box.max.x - box.min.x < 1 || box.max.y - box.min.y < 1   // under 1 mm: still just a click
-            state.draft = tooSmall ? [] : ShapeGeometry.nodes(shape, in: box, settings: Preferences.shared.shapes, keepProportions: even)
-            needsDisplay = true; return
-        }
+        if let start = shapeStart, !shapeFollowsPointer { sizeShape(from: start, to: location, flags: event.modifierFlags); return }
         if let index = drawingHandle, state.draft.indices.contains(index) {
             // A tiny wobble is still a click (a corner); past a few screen points the drag pulls out the node's handles.
             let target = snapped(model(location))
@@ -1513,8 +1757,39 @@ final class DesignCanvas: NSView {
             state.status = "Size \(Preferences.shared.unit.size(width * sx, height * sy))" + (corner ? " · ⇧ stretches freely" : "")
             needsDisplay = true; return
         }
+        if let drag = turnDrag {
+            let p = model(location), ids = state.editableSelection, step = event.modifierFlags.contains(.shift) ? 15.0 : 1
+            let low = Point(min(drag.low.x, drag.high.x), min(drag.low.y, drag.high.y)), high = Point(max(drag.low.x, drag.high.x), max(drag.low.y, drag.high.y))
+            if drag.dx != 0 && drag.dy != 0 {
+                // A corner turns the selection round the middle of its box by the angle the pointer has swung through,
+                // in whole degrees (counterclockwise is positive, as in the Rotate box).
+                let center = (low + high) * 0.5
+                let swung = (atan2(p.y - center.y, p.x - center.x) - atan2(start.y - center.y, start.x - center.x)) * 180 / .pi
+                let degrees = (remainder(swung, 360) / step).rounded() * step   // remainder keeps it within -180…180
+                next.rotate(ids, by: degrees, around: center)
+                state.status = "Rotate \(Int(degrees))° · ⇧ turns in steps of 15°"
+            } else {
+                // The top or bottom handle leans the selection sideways, the left or right one up and down. The opposite
+                // side stays put, and the dragged side follows the pointer.
+                let vertical = drag.dx != 0
+                let anchor = vertical ? (drag.dx > 0 ? low.x : high.x) : (drag.dy > 0 ? low.y : high.y)
+                let reach = (vertical ? (drag.dx > 0 ? high.x : low.x) : (drag.dy > 0 ? high.y : low.y)) - anchor   // anchor to dragged side
+                guard abs(reach) > 0.01 else { return }
+                let moved = vertical ? p.y - start.y : p.x - start.x
+                let degrees = min(60, max(-60, (atan(moved / reach) * 180 / .pi / step).rounded() * step))   // as far as the Skew box goes
+                next.skew(ids, by: degrees, around: vertical ? Point(anchor, 0) : Point(0, anchor), vertical: vertical)
+                state.status = "Skew \(Int(degrees))° · ⇧ leans in steps of 15°"
+            }
+            preview = next; needsDisplay = true; return
+        }
         if let index = hoopingDrag, let before = dragSnapshot?.multiHooping?.hoopings, before.indices.contains(index) {
             next.multiHooping!.hoopings[index].center = before[index].center + (snapped(model(location)) - start)
+            preview = next; needsDisplay = true; return
+        }
+        if let handle = artworkTurnDrag, let artwork = next.artwork {
+            let turned = artwork.turned(handle: handle, from: start, to: model(location), step: event.modifierFlags.contains(.shift) ? 15 : 1)
+            next.artwork = turned.artwork
+            state.status = (handle < 4 ? "Rotate \(Int(turned.degrees))° · ⇧ turns" : "Skew \(Int(turned.degrees))° · ⇧ leans") + " in steps of 15°"
             preview = next; needsDisplay = true; return
         }
         if let corner = artworkDrag, let artwork = next.artwork {
@@ -1574,7 +1849,19 @@ final class DesignCanvas: NSView {
         }
     }
     override func mouseUp(with event: NSEvent) {
-        if measuring { measuring = false; return }
+        if let step = measureStep, guideDrag == nil {
+            switch step {
+            case .dragging:
+                // Under 3 screen points long, it was a click, not a drag: the line's end follows the pointer until the next click.
+                if let line = measurement, line.start.distance(to: line.end) * state.zoom < 3 {
+                    measureStep = .following
+                    state.status = "Move to the other point, then click to measure · Esc cancels"
+                } else { measureStep = nil }
+            case .placed: measureStep = nil
+            case .following: break   // letting go of a click right on the first one: the line keeps following
+            }
+            return
+        }
         if dropDragIfDesignChanged() { return }
         if let drag = envelopeDrag {
             if let spec = bentEnvelope(drag, to: snapped(model(convert(event.locationInWindow, from: nil))), flags: event.modifierFlags), spec != drag.spec {
@@ -1602,6 +1889,14 @@ final class DesignCanvas: NSView {
             if let preview { state.document?.replace(preview, action: "Resize Objects") }
             resizeDrag = nil; preview = nil; dragStart = nil; dragSnapshot = nil; needsDisplay = true; return
         }
+        if let drag = turnDrag {
+            if let preview { state.document?.replace(preview, action: drag.dx != 0 && drag.dy != 0 ? "Rotate Objects" : "Skew Objects") }
+            turnDrag = nil; preview = nil; dragStart = nil; dragSnapshot = nil; needsDisplay = true; return
+        }
+        if let handle = artworkTurnDrag {
+            if let preview { state.document?.replace(preview, action: handle < 4 ? "Rotate Artwork" : "Skew Artwork") }
+            artworkTurnDrag = nil; preview = nil; dragStart = nil; dragSnapshot = nil; needsDisplay = true; return
+        }
         if let drag = guideDrag {
             // Let go over its own ruler, a guide is removed (or, if it was just dragged out, never added).
             let removing = overOwnRuler(convert(event.locationInWindow, from: nil), vertical: drag.vertical)
@@ -1616,7 +1911,7 @@ final class DesignCanvas: NSView {
             }
             guideDrag = nil; preview = nil; dragSnapshot = nil; needsDisplay = true
             // Back to the tool's pointer, or ↔/↕ if the pointer is still over a guide.
-            hoveredGuide = nil; toolCursor.set(); updateGuideCursor(at: convert(event.locationInWindow, from: nil)); return
+            hoveredGuide = nil; showWantedCursor(); updateGuideCursor(at: convert(event.locationInWindow, from: nil)); return
         }
         if stitchDrag != nil {
             if let moved = stitchPreview { state.setStitches(moved, action: "Move Stitches") }
@@ -1629,6 +1924,16 @@ final class DesignCanvas: NSView {
             for (s, section) in state.stitchSections.enumerated() { for (i, p) in section.points.enumerated() where p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y { state.selectedStitches.insert(StitchRef(section: s, index: i)) } }
             stitchBox = nil; needsDisplay = true
             if !state.selectedStitches.isEmpty { state.status = "\(state.selectedStitches.count) needle point\(state.selectedStitches.count == 1 ? "" : "s") selected · Drag to move · \(Preferences.shared.key(.delete)) deletes" }
+            return
+        }
+        if let box = cropBox {
+            // Letting go crops to the box (a box under 1 mm, such as a click, keeps cropping).
+            cropBox = nil; needsDisplay = true
+            if let artwork = state.design.artwork, let kept = artwork.cropped(from: box.start, to: model(convert(event.locationInWindow, from: nil))) {
+                state.croppingArtwork = false
+                state.edit("Crop Artwork") { $0.artwork = kept }
+                state.status = "Cropped · Uncrop in the Reference image panel brings the rest back"
+            }
             return
         }
         if let box = selectBox {
@@ -1650,10 +1955,27 @@ final class DesignCanvas: NSView {
         }
         if let stroke = freehandStroke { freehandStroke = nil; state.finishFreehand(stroke); return }
         if shapeStart != nil {
-            shapeStart = nil
-            if state.draft.isEmpty { state.status = state.tool == .ellipse ? "Drag out the ellipse from its center: hold ⌘ for a circle." : "Drag to draw the shape: hold ⌘ to keep it even, ⇧ to draw it from the center." }
-            else { state.finishShape(state.tool.draggedShape ?? .rectangle) }
+            if shapeFollowsPointer { return }   // letting go of a click that didn't put the shape down
+            if state.draft.isEmpty {
+                // A click, not a drag: the shape follows the pointer until the next click.
+                shapeFollowsPointer = true
+                state.status = (state.tool == .ellipse ? "Move out from the center, then click to put the ellipse down · ⌘ for a circle" : "Move to size the shape, then click to put it down · ⌘ keeps it even · ⇧ from the center") + " · Esc cancels"
+            } else { cancelShapeDrag(); state.finishShape(state.tool.draggedShape ?? .rectangle) }
             return
+        }
+        // A click that didn't move, on what was already selected, switches between resize and rotate/skew handles.
+        if let pressed = clickAgainAt {
+            clickAgainAt = nil
+            let here = convert(event.locationInWindow, from: nil)
+            if hypot(here.x - pressed.x, here.y - pressed.y) < 3, state.tool == .artwork {
+                state.artworkSkewHandles.toggle(); preview = nil   // a click, not a move
+                state.status = state.artworkSkewHandles ? "Skew the image · drag a diamond on a side to lean it · ⇧ in steps of 15° · click it again to hide them" : "Drag a corner to resize the image · just outside a corner to rotate · click it to skew"
+                needsDisplay = true
+            } else if hypot(here.x - pressed.x, here.y - pressed.y) < 3 {
+                state.skewHandles.toggle()
+                state.status = state.skewHandles ? "Skew · drag a diamond on a side to lean the selection · ⇧ in steps of 15° · click again to stretch" : "Drag a corner to resize · just outside a corner to rotate · click the selection again to skew"
+                needsDisplay = true
+            }
         }
         let action = hoopingDrag != nil ? "Move Hooping" : angleDrag != nil ? "Move Stitch Angle" : fillAngleDrag.map { $0.slideFrom == nil ? "Fill Angle" : "Move Stitch Angle Line" } ?? artworkDrag.map { $0 < 0 ? "Move Artwork" : "Resize Artwork" } ?? draggedMarker.map { $0.kind == .end ? "Move End Point" : $0.kind == .start ? "Move Start Point" : "Move Radial Center" } ?? (draggedHandle != nil ? "Shape Curve" : draggedNode == nil ? "Move Objects" : nodeJustAdded ? "Add Node" : "Move Node")
         // A node or handle drag that leaves its object unable to sew (a satin rung crossing a rail, a fill's edge
@@ -1670,7 +1992,7 @@ final class DesignCanvas: NSView {
             preview = nil
         }
         // Said before the change is saved, so a message from saving it (such as hand edits being replaced) wins.
-        if let drag = fillAngleDrag, drag.slideFrom == nil, let angle = preview?.objects.first(where: { $0.id == drag.object })?.settings.angle { state.status = "Stitch angle \(Int(angle))°" }
+        if let drag = fillAngleDrag, drag.slideFrom == nil, let angle = preview?.objects.first(where: { $0.id == drag.object })?.settings.angle { state.status = "Stitch angle \(Int(angle.rounded()) % 180)°" }   // the angle can have decimals now: round, not cut off
         if let preview { state.document?.replace(preview, action: action) }
         if nodeJustAdded, let node = draggedNode { state.selectedNode = node; state.status = "Node added · drag it to reshape · right-click an edge for a curve node" }
         nodeJustAdded = false
@@ -1681,7 +2003,7 @@ final class DesignCanvas: NSView {
     private func dropDragIfDesignChanged() -> Bool {
         guard state.revision != dragRevision, stitchDrag != nil || dragSnapshot != nil else { return false }
         stitchDrag = nil; stitchPreview = nil; preview = nil; dragSnapshot = nil; dragStart = nil; angleDrag = nil; fillAngleDrag = nil; guideDrag = nil
-        draggedNode = nil; draggedHandle = nil; draggedMarker = nil; artworkDrag = nil; hoopingDrag = nil; nodeJustAdded = false; dragProblem = nil; resizeDrag = nil; letterDrag = nil; envelopeDrag = nil; needsDisplay = true
+        draggedNode = nil; draggedHandle = nil; draggedMarker = nil; artworkDrag = nil; hoopingDrag = nil; nodeJustAdded = false; dragProblem = nil; resizeDrag = nil; turnDrag = nil; artworkTurnDrag = nil; letterDrag = nil; envelopeDrag = nil; needsDisplay = true
         state.status = "The design changed during the drag, so the drag was cancelled."
         return true
     }
@@ -1772,6 +2094,20 @@ final class DesignCanvas: NSView {
             guard state.selection.contains(object.id), !object.locked, object.lettering == nil, let ends = StitchAngleLine.ends(of: object) else { return false }
             return min(ends.0.distance(to: p), ends.1.distance(to: p)) <= 6 / state.zoom
         }?.id
+    }
+    /// Puts a fill's stitch angle line back where it starts out: across the whole shape, through its middle, as one
+    /// undo step. The angle (and so the stitches) stays as it is.
+    private func resetFillAngleLine(_ id: UUID) {
+        guard let object = state.design.objects.first(where: { $0.id == id }),
+              object.settings.angleLineCenter != nil || object.settings.angleLineLength != nil else {
+            state.status = "The stitch angle line already crosses the whole shape."; return
+        }
+        state.edit("Reset Stitch Angle Line") { design in
+            guard let i = design.objects.firstIndex(where: { $0.id == id }) else { return }
+            design.objects[i].digitizing?.angleLineCenter = nil; design.objects[i].digitizing?.angleLineLength = nil
+        }
+        state.status = "Stitch angle line reset: it crosses the whole shape again, through the middle. The angle stays."
+        needsDisplay = true
     }
     /// The selected, unlocked fill whose stitch angle line passes within reach of `p` (model mm), if any.
     private func fillAngleLine(near p: Point) -> UUID? {

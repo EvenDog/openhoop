@@ -411,7 +411,7 @@ import EmbroideryCore
     private static let reviewSteps: [CommandID: Int] = [.nudgeRight: 1, .nudgeDown: 1, .stepForward: 1, .nextObject: 1,
                                                         .nudgeLeft: -1, .nudgeUp: -1, .stepBackward: -1, .previousObject: -1]
     /// Commands that open a dialog and wait for it to close.
-    private static let opensDialog: Set<CommandID> = [.laydown, .testSwatches, .addMonogram, .editMonogram, .addLineArt, .autoDigitize, .satinBorder, .colorBlend, .outlinesOffsets, .applique, .threadChart, .renameObject, .importImage, .createMotif]
+    private static let opensDialog: Set<CommandID> = [.laydown, .testSwatches, .addLineArt, .autoDigitize, .satinBorder, .colorBlend, .outlinesOffsets, .applique, .threadChart, .renameObject, .importImage, .createMotif]
     /// `now` is false unless the command was already put off by one beat (see below).
     func perform(_ command: CommandID, now: Bool = false) {
         // A dialog opened inside a SwiftUI button's action never updates (no typing, no setup), because SwiftUI
@@ -508,32 +508,35 @@ import EmbroideryCore
                 state.angleTarget=object.id
             } else {state.angleTarget=nil}
             state.angleStart=nil; state.selectedAngle=nil
+            state.canvas?.cancelShapeDrag()   // a shape's first click, with nothing drawn yet, is forgotten
             state.tool = Tool.forCommand[command] ?? .select
             state.toolPicked = NextShapeOptions.shows(state.tool)   // Properties switches to the tool's choices
-            // A closed-shape tool starts with Outline: None; an outline picked then lasts until a tool is picked again.
-            if NextShapeOptions.shows(state.tool) && !state.tool.makesOpenShape { Preferences.shared.updateShapes { $0.startWithoutOutline() } }
+            // A closed-shape tool starts with a tatami fill and no outline; a change made then lasts until a tool is picked again.
+            if NextShapeOptions.shows(state.tool) && !state.tool.makesOpenShape { Preferences.shared.updateShapes { $0.startFresh() } }
             switch state.tool {
             case .satin:state.status="Click left edge, then right edge, along the column · Drag while clicking to curve an edge · Enter finishes complete pairs"
             case .fill:state.status="Trace a closed fill outline · Click for corners, drag to pull out a curve · Enter to finish"
             case .hole:state.status="Trace a hole inside the selected fill · Enter to finish · Escape cancels"
             case .run:state.status="Click corners · Drag while clicking to pull out a curve · Secondary-click for an automatic curve · Enter to finish"
             case .node:state.status="Drag nodes · Click an edge to add a corner node, right-click for a curve node · Drag a node's handles to shape its curve (Option: one side) · Delete removes the selected node · Esc when done"
-            case .artwork:state.status="Drag the image to move it · Drag a corner to resize (Shift: stretch) · Arrow keys nudge · Esc when done"
+            case .artwork:state.status="Drag the image to move it · Drag a corner to resize (Shift: stretch) · Just outside a corner to rotate · Click it to skew · Arrow keys nudge · Esc when done"
             case .entryExit:state.status="Click where the selected object should start sewing · Option-click sets where it ends · Drag a marker to move it · Esc when done"
             case .openShape:state.status="Open shape · Click corners · Drag or secondary-click for curves · Enter to finish"
             case .knife:state.status="Knife · Click points across what to cut (the selection, or anything if nothing is selected) · Return cuts · Esc cancels"
             case .addAngles:state.status="Add Stitch Angles · Click two points across the fill for each line; the stitches run along it · Esc when done"
             case .removeAngles:state.status="Remove Stitch Angles · Click a line to remove it · Esc when done"
-            case .measure:state.status="Drag from one point to another to measure the distance and angle · Esc when done"
+            case .measure:state.status="Drag from one point to another, or click one then the other, to measure the distance and angle · Esc when done"
             case .hooping:state.status=state.design.multiHooping == nil ? "Hoopings · Turn on Multi-hooping in Properties to sew a design bigger than the hoop" : "Hoopings · Drag a hooping to move it · Click one to see what it sews · Esc when done"
             case .text:state.status="Add Lettering · Click where the lettering should go; then type it and pick a font in Properties · Esc cancels"
             case .closedShape:state.status="Closed shape · Click corners · Drag or secondary-click for curves · Enter to finish"
             case .freehandOpen:state.status="Freehand open shape · Press and drag; the line follows the pointer · Let go to finish · Esc cancels"
             case .freehandClosed:state.status="Freehand closed shape · Press and drag; the outline follows the pointer · Let go to finish, it closes itself · Esc cancels"
-            case .ellipse:state.status="Drag out from the center · Hold ⌘ for a circle"
-            case .rectangle,.basicShape:state.status="Drag to draw the shape · Hold ⌘ to keep it even · Hold ⇧ to draw it from the center"
+            case .ellipse:state.status="Click the center, then click again, or drag out from the center · Hold ⌘ for a circle"
+            case .rectangle,.basicShape:state.status="Click, then click again where it ends, or drag · Hold ⌘ to keep it even · Hold ⇧ to draw it from the center"
             default:state.status="Select and drag objects. Shift-click to select more than one, or drag a box round them."
             }
+            // ⌘ or Control snaps lines to 15° steps wherever a line is drawn point by point.
+            if state.tool.draws || [.addAngles, .measure].contains(state.tool) {state.status+=" · Hold ⌘ for 15° steps"}
             // Closed shapes say what stitches they'll get, so the Next Shape choices in Properties aren't missed.
             if state.tool == .closedShape || state.tool == .freehandClosed || state.tool.dragsShape {state.status+=" · Next shape: \(Preferences.shared.shapes.closedSummary) (change it in Properties)"}
             state.focusCanvas(); state.canvas?.window?.invalidateCursorRects(for: state.canvas!)
@@ -552,6 +555,12 @@ import EmbroideryCore
             // Escape with Zoom Box on just puts the tool before it back (and keeps a path being drawn).
             state.tool = state.toolBeforeZoom; state.status = "Zoom cancelled."
             state.canvas?.window?.invalidateCursorRects(for: state.canvas!)
+        case .done where state.canvas?.measureFollowsPointer == true:
+            // Escape while a measuring line follows the pointer just drops that line; the Measure tool stays on.
+            state.canvas?.cancelMeasuring(); state.status = "Measuring cancelled."
+        case .done where state.croppingArtwork:
+            // Escape while cropping just stops cropping; the image tool stays on.
+            state.croppingArtwork = false; state.canvas?.cancelCrop(); state.status = "Crop cancelled."
         case .done:
             // Escape when not drawing: stop the stitch player, show the whole design, and go back to Select.
             playbackTimer?.invalidate(); state.playing = false; state.playback = 1; state.holeTarget = nil; state.angleStart = nil
@@ -578,7 +587,7 @@ import EmbroideryCore
         case .outlinesOffsets: addOutlinesOffsets(state)
         case .applique: makeApplique(state)
         case .laydown: addLaydown(state)
-        case .addMonogram: addMonogram(state)
+        case .addMonogram: state.addMonogram()
         case .editMonogram: editMonogram(state)
         case .addLineArt: addLineArt(state)
         case .convertSatin: makeSatinColumn(state)
@@ -663,6 +672,16 @@ import EmbroideryCore
                 state.selection = [id]; state.selectedNode = nil
                 let name = next.objects.first { $0.id == id }?.name ?? "one"
                 state.status = "Joined \(count) into \(name), which keeps its settings and place in the sewing order."
+            } catch { state.status = error.localizedDescription }
+        case .redwork:
+            guard state.draft.isEmpty else { state.status = "Finish the current path with Enter, or cancel with Escape, first."; return }
+            var next = state.design
+            do {
+                let count = state.selection.count, ids = try next.redwork(state.selection)
+                guard state.edit(command.title, { $0 = next }) else { return }
+                state.selection = Set(ids); state.selectedNode = nil
+                state.status = ids.count == 1 ? "Made \(count) lines into one redwork line, sewn without a trim."
+                    : "Made \(count) lines into \(ids.count) redwork lines: parts that don't touch need a jump between them."
             } catch { state.status = error.localizedDescription }
         case .smoothShapes:
             var next = state.design
@@ -976,18 +995,6 @@ import EmbroideryCore
             state.status = "Added \(added.count) outline\(added.count == 1 ? "" : "s"). Each sews right after its shape; reorder, recolor or reshape it like any object."
         } catch { showError(error) }
     }
-    /// Add Monogram: the dialog builds the monogram, then it's added (centered in the hoop) as one step you can undo.
-    private func addMonogram(_ state: EditorState) {
-        guard !state.hasVersionMismatch, state.draft.isEmpty else { state.status = "Finish the current path and regenerate older projects before adding a monogram."; return }
-        guard let spec = GuidedDialog.monogram(color: state.currentColor) else { state.status = "Monogram cancelled."; return }
-        do {
-            let made = try spec.build(color: state.currentColor, embroideryFonts: EmbroideryFontLibrary.fonts).objects
-            var candidate = state.design; candidate.objects += made; try candidate.validate()
-            state.edit("Add Monogram") { $0 = candidate }
-            state.selection = Set(made.map(\.id)); state.selectedNode = nil; state.tool = .select; state.focusCanvas()
-            state.status = "Added the monogram as one group. Drag to move it; double-click it to change the initials, font, layout or border."
-        } catch { showError(error) }
-    }
     /// Add Line Art: the dialog picks a drawing, its size and stitch; it's added in the middle of the hoop as one
     /// group, in the current thread, as one step you can undo.
     private func addLineArt(_ state: EditorState) {
@@ -1001,24 +1008,17 @@ import EmbroideryCore
             state.status = "Added the \(choice.design.title.lowercased()) as one group. Drag to move it, or drag a corner handle to resize it."
         } catch { showError(error) }
     }
-    /// Edit Monogram: reopens the dialog with the selected monogram's recipe and rebuilds it in the same place and
-    /// sewing-order position, as one step you can undo.
+    /// Edit Monogram (and double-clicking one): selects the whole monogram and puts the keyboard in its Initials box
+    /// in Properties, where its font, layout, ornaments and border are chosen too.
     private func editMonogram(_ state: EditorState) {
-        guard !state.hasVersionMismatch, state.draft.isEmpty else { state.status = "Finish the current path and regenerate older projects before editing the monogram."; return }
-        guard let spec = state.design.objects.first(where: { state.selection.contains($0.id) && $0.monogram != nil })?.monogram?.asResized else {
+        guard let spec = state.design.objects.first(where: { state.selection.contains($0.id) && $0.monogram != nil })?.monogram else {
             state.status = "Select a monogram made with Add Monogram (\(Preferences.shared.key(.addMonogram))) first."; return
         }
-        let old = state.design.monogramObjects(spec.id)
-        guard !old.contains(where: \.locked) else { state.status = "Unlock the monogram before editing it."; return }
-        let color = old.first?.color ?? state.currentColor
-        guard let edited = GuidedDialog.monogram(color: color, editing: spec) else { state.status = "Monogram unchanged."; return }
-        do {
-            let made = try edited.build(color: color, embroideryFonts: EmbroideryFontLibrary.fonts).objects
-            var candidate = state.design; let ids = candidate.replaceMonogram(spec.id, with: made); try candidate.validate()
-            state.edit("Edit Monogram") { $0 = candidate }
-            state.selection = Set(ids); state.selectedNode = nil; state.tool = .select; state.focusCanvas()
-            state.status = "Updated the monogram."
-        } catch { showError(error) }
+        let parts = state.design.monogramObjects(spec.id)
+        guard !parts.contains(where: \.locked) else { state.status = "Unlock the monogram before editing it."; return }
+        state.selection = Set(parts.map(\.id)); state.selectedNode = nil; state.tool = .select
+        state.focusMonogramInitials()
+        state.status = "Type new initials, or pick another font, layout, ornament or border in Properties."
     }
     /// Add Laydown: the dialog works out light open fills under the selection (or the whole design), then they're
     /// added, sewn before what they lie under, as one step you can undo.
@@ -1357,7 +1357,7 @@ import EmbroideryCore
     /// The Digitize menu's submenus, one per toolbar group (Pick & Shape, Stitch, Shape, Add): the group's tools in
     /// toolbar order, with related commands next to the tool they go with.
     static let digitizeSections: [(title: String, commands: [CommandID])] = [
-        ("Pick & Shape", [.selectTool, .nodeTool, .insertNode, .deleteNode, .toggleNodeType, .editStitches, .smoothShapes, .knifeTool, .weldObjects, .joinLines, .breakApartLettering, .removeOverlaps, .branching,
+        ("Pick & Shape", [.selectTool, .nodeTool, .insertNode, .deleteNode, .toggleNodeType, .editStitches, .smoothShapes, .knifeTool, .weldObjects, .joinLines, .redwork, .breakApartLettering, .removeOverlaps, .branching,
                           .entryExitTool, .autoStartPoints, .clearStartEnd, .panTool, .artworkTool]),
         ("Stitch", [.runTool, .satinTool, .fillTool, .holeTool, .removeHoles, .addStitchAngles, .removeStitchAngles, .useAsFillGuide,
                     .convertRun, .convertSatin, .convertFill, .recognizeObjects, .toggleUnderlay, .focusLength, .focusSpacing, .focusAngle]),

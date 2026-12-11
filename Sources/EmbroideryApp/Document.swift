@@ -91,9 +91,18 @@ struct StitchRef:Hashable {var section:Int;var index:Int}
             selectionOrder.removeAll { !selection.contains($0) }
             if !joined.isEmpty { selectionOrder += design.objects.map(\.id).filter(joined.contains) }
             if let angle = selectedAngle, !selection.contains(angle.object) { selectedAngle = nil }
-            if selection != oldValue { toolPicked = false }   // the selection's properties show again
+            if selection != oldValue { toolPicked = false; skewHandles = false }   // the selection's properties and resize handles show again
         }
     }
+    /// True once the selection is clicked again with Select: the handles on its sides then lean it (skew) instead of
+    /// stretching it. Any change to the selection brings the stretch handles back.
+    var skewHandles = false
+    /// The same for the reference image with Move & Size Artwork: clicking the image turns the handles on its sides
+    /// into skew handles. Picking another tool brings the corner handles alone back.
+    var artworkSkewHandles = false
+    /// True after Crop in the Reference image panel: dragging a box over the image (with Move & Size Artwork) keeps
+    /// just that part. Letting go, Esc, or another tool ends it.
+    @Published var croppingArtwork = false
     /// True just after a tool with Next shape choices is picked: Properties shows those choices even while something
     /// is selected, until the selection changes (such as the shape just drawn being selected).
     @Published var toolPicked = false
@@ -104,6 +113,7 @@ struct StitchRef:Hashable {var section:Int;var index:Int}
         // would remove a line you can't see).
         didSet {
             if ![.node, .addAngles, .removeAngles].contains(tool) { selectedAngle = nil }; canvas?.toolDidChange()
+            if tool != oldValue { artworkSkewHandles = false; croppingArtwork = false }
             // Reviewing carries on with the tools that look and set start and end points; drawing tools finish it.
             if reviewing && ![.select, .entryExit, .node, .pan, .zoomBox].contains(tool) { reviewing = false }
             // Leaving Paint Stitches (Esc, another tool) drops the painting; zooming keeps it.
@@ -146,6 +156,8 @@ struct StitchRef:Hashable {var section:Int;var index:Int}
     @Published var currentColor = ThreadColor.palette[0]
     /// Set when the lettering's text box in Properties should take the keyboard; the box clears it once it has.
     @Published var letteringTextFocusRequested = false
+    /// Set when the monogram's Initials box in Properties should take the keyboard; the box clears it once it has.
+    @Published var monogramInitialsFocusRequested = false
     // What the canvas shows (the grid and the Show list). They're view choices, so they aren't saved in the design
     // or undone; each one switched is remembered in Preferences, and new and opened designs start with it.
     @Published var grid = Preferences.shared.shown.grid ?? true { didSet { Preferences.shared.updateShown { $0.grid = grid } } }
@@ -376,8 +388,9 @@ struct StitchRef:Hashable {var section:Int;var index:Int}
         guard !hasVersionMismatch else{return}
         if let shape=tool.draggedShape {
             // Return while the mouse is still dragging out the shape does nothing (letting go adds it). A shape
-            // left unfinished, as when a draft is restored after a crash, is added as it is.
-            if canvas?.isDraggingShape != true {finishShape(shape)}
+            // following the pointer after a click, or left unfinished (as when a draft is restored after a crash),
+            // is added as it is.
+            if canvas?.isDraggingShape != true {canvas?.cancelShapeDrag();finishShape(shape)}
             return
         }
         if tool == .knife {cutAlongDraft();return}
@@ -1056,6 +1069,46 @@ struct StitchRef:Hashable {var section:Int;var index:Int}
             return true
         } catch { status = error.localizedDescription; return false }
     }
+    /// Add Monogram: a new monogram with the choices used last, in the middle of the hoop and the current thread, as
+    /// one step you can undo. It's selected, and its Initials box in Properties is ready to type over; its font,
+    /// layout, ornaments and border are chosen there too.
+    func addMonogram() {
+        guard !hasVersionMismatch, draft.isEmpty else { status = "Finish the current path and regenerate older projects before adding a monogram."; return }
+        let spec = MonogramDefaults.next()
+        do {
+            let made = try spec.build(color: currentColor, embroideryFonts: EmbroideryFontLibrary.fonts)
+            var candidate = design; candidate.objects += made.objects; try candidate.validate()
+            guard edit("Add Monogram", { $0 = candidate }) else { return }
+            selection = Set(made.objects.map(\.id)); selectedNode = nil; tool = .select
+            focusMonogramInitials()
+            status = made.notes.first ?? "Type the initials. Pick the font, layout, ornaments and border in Properties; drag the monogram to move it."
+        } catch { status = error.localizedDescription }
+    }
+    /// Asks Properties (shown if it was hidden) to put the keyboard in the selected monogram's Initials box, with
+    /// the initials selected so typing replaces them.
+    func focusMonogramInitials() {
+        Preferences.shared.updatePanels { $0.show(.properties) }
+        monogramInitialsFocusRequested = true
+    }
+    /// Rebuilds the monogram with `spec.id` from `spec` (new initials, font, height, layout, ornaments or border), in
+    /// the same place, sewing-order position and threads, as one undoable step, and selects it. Says why in the
+    /// status line and returns false if it can't be built. Changes with the same `run` in a row undo as one step.
+    @discardableResult func rebuildMonogram(_ spec: MonogramSpec, action: String = "Edit Monogram", run: String? = nil) -> Bool {
+        let old = design.monogramObjects(spec.id)
+        guard let color = old.first?.color else { return false }
+        guard !old.contains(where: \.locked) else { status = "Unlock the monogram before changing it."; return false }
+        do {
+            let made = try spec.build(color: color, embroideryFonts: EmbroideryFontLibrary.fonts)
+            var candidate = design
+            let ids = candidate.replaceMonogram(spec.id, with: made.objects)
+            try candidate.validate()
+            guard edit(action, run: run, { $0 = candidate }) else { return false }
+            selection = Set(ids); selectedNode = nil
+            MonogramDefaults.remember(spec)
+            if let note = made.notes.first { status = note }
+            return true
+        } catch { status = error.localizedDescription; return false }
+    }
     /// Copies the selection 3 mm down-right and selects the copies. Copied groups become new, separate groups,
     /// and copied lettering becomes separate lettering that can be edited on its own.
     func duplicateSelection() {
@@ -1143,7 +1196,7 @@ struct StitchRef:Hashable {var section:Int;var index:Int}
         // Copies along a line are new objects when built again too, so a selected set stays selected by its id.
         let selectedRepeats = Set(updated.objects.filter { state.selection.contains($0.id) }.compactMap { $0.repeatCopy?.id ?? $0.lineRepeat?.id })
         let guideProblems = updated.syncGuides(embroideryFonts: EmbroideryFontLibrary.fonts)
-        if updated.engineVersion==Design.engineVersion{updated.schemaVersion=updated.needsSchemaTwentyThree ? 23:updated.needsSchemaTwentyTwo ? 22:updated.needsSchemaTwentyOne ? 21:updated.needsSchemaTwenty ? 20:updated.needsSchemaNineteen ? 19:updated.needsSchemaEighteen ? 18:updated.needsSchemaSeventeen ? 17:updated.needsSchemaSixteen ? 16:updated.needsSchemaFifteen ? 15:updated.needsSchemaFourteen ? 14:updated.needsSchemaThirteen ? 13:updated.needsSchemaTwelve ? 12:updated.needsSchemaEleven ? 11:updated.needsSchemaTen ? 10:updated.needsSchemaNine ? 9:updated.needsSchemaEight ? 8:updated.needsSchemaSeven ? 7:updated.needsSchemaSix ? 6:updated.needsSchemaFive ? 5:4}
+        if updated.engineVersion==Design.engineVersion{updated.schemaVersion=updated.needsSchemaTwentyFive ? 25:updated.needsSchemaTwentyFour ? 24:updated.needsSchemaTwentyTwo ? 22:updated.needsSchemaTwentyOne ? 21:updated.needsSchemaTwenty ? 20:updated.needsSchemaNineteen ? 19:updated.needsSchemaEighteen ? 18:updated.needsSchemaSeventeen ? 17:updated.needsSchemaSixteen ? 16:updated.needsSchemaFifteen ? 15:updated.needsSchemaFourteen ? 14:updated.needsSchemaThirteen ? 13:updated.needsSchemaTwelve ? 12:updated.needsSchemaEleven ? 11:updated.needsSchemaTen ? 10:updated.needsSchemaNine ? 9:updated.needsSchemaEight ? 8:updated.needsSchemaSeven ? 7:updated.needsSchemaSix ? 6:updated.needsSchemaFive ? 5:4}
         // The same check Save makes, before anything is recorded.
         do { try updated.validate() } catch {
             state.status = "\(action) can't be done: \(error.localizedDescription) Nothing was changed."

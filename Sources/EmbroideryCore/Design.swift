@@ -11,6 +11,15 @@ public struct Point: Codable, Hashable, Sendable {
     public static func * (a: Self, b: Double) -> Self { .init(a.x * b, a.y * b) }
     public func distance(to p: Self) -> Double { hypot(x - p.x, y - p.y) }
     public var finite: Bool { x.isFinite && y.isFinite }
+    /// This point turned around `origin` to the nearest step of `step` degrees (0°, 15°, 30°…, counted
+    /// counterclockwise from pointing right), at the same distance from it: for drawing straight lines while holding
+    /// Control. The origin itself stays as it is.
+    public func snappedToAngle(around origin: Point, step: Double = 15) -> Point {
+        let length = distance(to: origin)
+        guard length > 0 else { return self }
+        let radians = (atan2(y - origin.y, x - origin.x) * 180 / .pi / step).rounded() * step * .pi / 180
+        return Point(origin.x + cos(radians) * length, origin.y + sin(radians) * length)
+    }
 }
 
 public struct PathNode: Codable, Hashable, Sendable {
@@ -149,6 +158,11 @@ public struct RunObject: Codable, Hashable, Identifiable, Sendable {
         if let center = digitizing?.radialCenter { digitizing?.radialCenter = body(center) }
         if let lines = digitizing?.angleLines { digitizing?.angleLines = lines.map { $0.map(body) } }
         if let guide = digitizing?.guideLine { digitizing?.guideLine = guide.map(body) }
+        // The line's length is how far apart its ends are, so it stretches as they move (resizing the shape).
+        if let length = digitizing?.angleLineLength, let center = digitizing?.angleLineCenter, let angle = digitizing?.angle {
+            let half = Point(cos(angle * .pi / 180), sin(angle * .pi / 180)) * (length / 2)
+            digitizing?.angleLineLength = body(center + half).distance(to: body(center - half))
+        }
         if let center = digitizing?.angleLineCenter { digitizing?.angleLineCenter = body(center) }
         // Edited stitches move with the object, and still count as made from it.
         if stitchEdits != nil { for s in stitchEdits!.sections.indices { stitchEdits!.sections[s].points = stitchEdits!.sections[s].points.map(body) } }
@@ -543,10 +557,17 @@ public struct DigitizingSettings: Codable, Hashable, Sendable {
     /// Tatami and wave fills: where Edit Nodes draws the line showing `angle` (StitchAngleLine.swift), in mm; nil
     /// is the middle of the shape. Only where the line is drawn: it never changes the stitches.
     public var angleLineCenter:Point?
+    /// Tatami and wave fills: how long (mm) that line is drawn, once an end has been dragged; nil reaches across the
+    /// whole shape. Only where the line is drawn, like `angleLineCenter`.
+    public var angleLineLength:Double?
     /// Running stitch only: how many times each stitch is sewn, back and forth (3 or 5 is "bean stitch", a bold
     /// line). nil (the default, and in older files) means once.
     public var runPasses:Int?
     public static let runPassChoices=[1,3,5]
+    /// Bean stitch only (redwork): true sews a stitch that goes back over a stretch this line has already sewn once,
+    /// not `runPasses` times, so a line the route has to cross again comes out nearly as bold as the rest instead of
+    /// twice as heavy. nil (the default, and in older files) sews every stitch `runPasses` times.
+    public var retraceOnce:Bool?
     /// Running lines only: the line stitch (nil, the default and in older files, means plain running stitch), and its
     /// width across the line and spacing along it in mm (nil uses the style's defaults below).
     public var runStyle:RunStyle?
@@ -675,6 +696,14 @@ public struct Hoop: Codable, Hashable, Sendable {
     }
 }
 
+/// The part of a reference picture that shows after cropping, as shares (0…1) of the whole picture's width and height,
+/// measured from its own left and bottom edges.
+public struct ArtworkCrop: Codable, Equatable, Sendable {
+    public var left: Double, bottom: Double, right: Double, top: Double
+    public init(left: Double, bottom: Double, right: Double, top: Double) { self.left = left; self.bottom = bottom; self.right = right; self.top = top }
+    public static let whole = ArtworkCrop(left: 0, bottom: 0, right: 1, top: 1)
+}
+
 public struct Artwork: Codable, Equatable, Sendable {
     public var data: Data
     public var name: String
@@ -689,28 +718,137 @@ public struct Artwork: Codable, Equatable, Sendable {
     public init(data: Data, name: String, width: Double, height: Double) {
         self.data = data; self.name = name; self.width = width; self.height = height
     }
-    /// The image's corners in millimeters, in order: bottom-left, bottom-right, top-right, top-left.
+    /// Where the image's own rightward and upward directions point on the canvas, as two arrows (nil means plain:
+    /// right (1, 0) and up (0, 1)). Turning, flipping and skewing the image change these arrows; `width` and
+    /// `height` stay the image's own size. Like the rest of the artwork they never change the stitches, so older
+    /// versions can safely ignore them (they show the image plain).
+    public var xAxis: Point?
+    public var yAxis: Point?
+    /// The part of the picture that shows, or nil for all of it. `width`, `height` and `center` are always the shown
+    /// part's, so moving, sizing, turning and skewing work on what you see. The rest is kept, for `uncropped`. Older
+    /// versions show the whole picture, the size of the shown part.
+    public var crop: ArtworkCrop?
+    /// The image's two arrows, plain when they aren't set.
+    public var axes: (x: Point, y: Point) { (xAxis ?? Point(1, 0), yAxis ?? Point(0, 1)) }
+    /// True once the image has been turned, flipped or skewed.
+    public var isTransformed: Bool { xAxis != nil || yAxis != nil }
+    /// A point in the image's own frame (mm from its center, along its own right and up) → where it is on the canvas.
+    public func place(_ local: Point) -> Point { let a = axes; return center + a.x * local.x + a.y * local.y }
+    /// The reverse of `place`: a point on the canvas → the image's own frame. It undoes the two arrows by solving
+    /// center + x·xAxis + y·yAxis = point for x and y.
+    public func local(_ point: Point) -> Point {
+        let a = axes, d = point - center, det = a.x.x * a.y.y - a.y.x * a.x.y
+        guard abs(det) > 1e-12 else { return Point(0, 0) }
+        return Point((d.x * a.y.y - d.y * a.y.x) / det, (a.x.x * d.y - a.x.y * d.x) / det)
+    }
+    /// The image's corners in millimeters, in order: its own bottom-left, bottom-right, top-right, top-left.
     public var corners: [Point] {
         let w = width / 2, h = height / 2
-        return [Point(center.x - w, center.y - h), Point(center.x + w, center.y - h), Point(center.x + w, center.y + h), Point(center.x - w, center.y + h)]
+        return [Point(-w, -h), Point(w, -h), Point(w, h), Point(-w, h)].map(place)
     }
+    /// The smallest level box round the image on the canvas.
+    public var bounds: (min: Point, max: Point) {
+        let c = corners
+        return (Point(c.map(\.x).min()!, c.map(\.y).min()!), Point(c.map(\.x).max()!, c.map(\.y).max()!))
+    }
+    /// The image with `map` (a turn, flip or lean about its center, on the canvas) applied to its arrows. Arrows
+    /// that come back to plain (four quarter turns, say) are cleared.
+    private func mapped(_ map: (Point) -> Point) -> Artwork {
+        var result = self, a = axes
+        a = (map(a.x), map(a.y))
+        let plain = a.x.distance(to: Point(1, 0)) < 1e-9 && a.y.distance(to: Point(0, 1)) < 1e-9
+        result.xAxis = plain ? nil : a.x; result.yAxis = plain ? nil : a.y
+        return result
+    }
+    /// The image turned by `degrees` (positive is counterclockwise) about its center.
+    public func rotated(by degrees: Double) -> Artwork {
+        let radians = degrees * .pi / 180, c = cos(radians), s = sin(radians)
+        return mapped { Point($0.x * c - $0.y * s, $0.x * s + $0.y * c) }
+    }
+    /// The image mirrored about its center: left to right, or (`horizontally` false) top to bottom.
+    public func flipped(horizontally: Bool) -> Artwork { mapped { horizontally ? Point(-$0.x, $0.y) : Point($0.x, -$0.y) } }
+    /// The image leaned by `degrees` about its center, as `Design.skew` leans objects: sideways (positive leans the
+    /// top to the right) or, `vertical`, up and down (positive lifts the right side).
+    public func skewed(by degrees: Double, vertical: Bool = false) -> Artwork {
+        let slant = tan(degrees * .pi / 180)
+        return mapped { vertical ? Point($0.x, $0.y + $0.x * slant) : Point($0.x + $0.y * slant, $0.y) }
+    }
+    /// The image cropped to the box with corners `a` and `b` (canvas mm), measured along the image's own sides and
+    /// clipped to it: the part inside stays exactly where it was. Nil when the box is under 1 mm either way.
+    public func cropped(from a: Point, to b: Point) -> Artwork? {
+        let p = local(a), q = local(b), w = width / 2, h = height / 2
+        let low = Point(max(-w, min(p.x, q.x)), max(-h, min(p.y, q.y))), high = Point(min(w, max(p.x, q.x)), min(h, max(p.y, q.y)))
+        guard high.x - low.x >= 1, high.y - low.y >= 1 else { return nil }
+        // The box as shares of the whole picture: the shown part spans `shown`, and the box a share of that.
+        let shown = crop ?? .whole, spanX = shown.right - shown.left, spanY = shown.top - shown.bottom
+        func across(_ x: Double) -> Double { shown.left + (x / width + 0.5) * spanX }
+        func up(_ y: Double) -> Double { shown.bottom + (y / height + 0.5) * spanY }
+        var result = self
+        let kept = ArtworkCrop(left: across(low.x), bottom: up(low.y), right: across(high.x), top: up(high.y))
+        result.crop = kept == .whole ? nil : kept
+        result.width = high.x - low.x; result.height = high.y - low.y
+        result.center = place((low + high) * 0.5)
+        return result
+    }
+    /// The whole picture again, at the same scale, with the part that was shown staying where it was.
+    public var uncropped: Artwork {
+        guard let crop else { return self }
+        let fullWidth = width / (crop.right - crop.left), fullHeight = height / (crop.top - crop.bottom)
+        // The whole picture's middle, measured from the shown part's middle along its own sides.
+        let middle = Point((0.5 - (crop.left + crop.right) / 2) * fullWidth, (0.5 - (crop.bottom + crop.top) / 2) * fullHeight)
+        var result = self
+        result.center = place(middle); result.width = fullWidth; result.height = fullHeight; result.crop = nil
+        return result
+    }
+    /// The image back to plain: not turned, flipped or skewed, at the same center and size.
+    public var straightened: Artwork { var result = self; result.xAxis = nil; result.yAxis = nil; return result }
+
     /// The image after a drag from `start` to `point` (millimeters): corner -1 moves it; corner 0…3 resizes it from
     /// that corner while the opposite corner stays still. Resizing keeps the proportions, following whichever
-    /// direction grew more, unless `free` (Shift) lets it stretch. It never gets smaller than 2 mm.
+    /// direction grew more, unless `free` (Shift) lets it stretch. It never gets smaller than 2 mm. A turned or
+    /// skewed image resizes along its own sides.
     public func adjusted(corner: Int, from start: Point, to point: Point, free: Bool) -> Artwork {
         var result = self
         guard corner >= 0 else { result.center = center + (point - start); return result }
-        let anchor = corners[(corner + 2) % 4], dragged = corners[corner]
+        // Worked out in the image's own frame, where its sides are level and upright.
+        let w = width / 2, h = height / 2, own = [Point(-w, -h), Point(w, -h), Point(w, h), Point(-w, h)]
+        let anchor = own[(corner + 2) % 4], dragged = own[corner], target = local(point)
         let signX: Double = dragged.x > anchor.x ? 1 : -1, signY: Double = dragged.y > anchor.y ? 1 : -1
-        var newWidth = max(2, (point.x - anchor.x) * signX), newHeight = max(2, (point.y - anchor.y) * signY)
+        var newWidth = max(2, (target.x - anchor.x) * signX), newHeight = max(2, (target.y - anchor.y) * signY)
         if !free {
             let scale = max(newWidth / width, newHeight / height)
             newWidth = width * scale; newHeight = height * scale
             if min(newWidth, newHeight) < 2 { let grow = 2 / min(newWidth, newHeight); newWidth *= grow; newHeight *= grow }
         }
         result.width = newWidth; result.height = newHeight
-        result.center = Point(anchor.x + signX * newWidth / 2, anchor.y + signY * newHeight / 2)
+        result.center = place(Point(anchor.x + signX * newWidth / 2, anchor.y + signY * newHeight / 2))
         return result
+    }
+    /// The image after one of its rotate and skew handles is dragged from `start` to `point` (millimeters). A corner
+    /// (0…3, as in `corners`) turns it about its center by the angle the pointer swung through. A side (4 bottom,
+    /// 5 right, 6 top, 7 left, its own sides) leans it along that side, up to 60°, while the opposite side stays
+    /// still. The angle is rounded to `step` degrees and returned too, for the status line.
+    public func turned(handle: Int, from start: Point, to point: Point, step: Double = 1) -> (artwork: Artwork, degrees: Double) {
+        func rounded(_ degrees: Double) -> Double { (degrees / step).rounded() * step }
+        if handle < 4 {
+            let swung = (atan2(point.y - center.y, point.x - center.x) - atan2(start.y - center.y, start.x - center.x)) * 180 / .pi
+            let degrees = rounded(remainder(swung, 360))   // remainder keeps it within -180…180
+            return (rotated(by: degrees), degrees)
+        }
+        // In the image's own frame: the bottom or top side slides sideways, the right or left side up and down.
+        let sideways = handle == 4 || handle == 6
+        let anchor = sideways ? (handle == 6 ? -height / 2 : height / 2) : (handle == 5 ? -width / 2 : width / 2)
+        let reach = sideways ? (handle == 6 ? height : -height) : (handle == 5 ? width : -width)   // anchor to the dragged side
+        let from = local(start), to = local(point)
+        let degrees = min(60, max(-60, rounded(atan(((sideways ? to.x - from.x : to.y - from.y)) / reach) * 180 / .pi)))
+        let slant = tan(degrees * .pi / 180), a = axes
+        // Leaning the own frame by the slant keeps the anchor side still: one arrow tips by the slant times the
+        // other, and the center slides by half the lean.
+        var result = self
+        if sideways { result.yAxis = a.y + a.x * slant; result.xAxis = a.x; result.center = center - a.x * (anchor * slant) }
+        else { result.xAxis = a.x + a.y * slant; result.yAxis = a.y; result.center = center - a.y * (anchor * slant) }
+        if degrees == 0 { result = self }
+        return (result, degrees)
     }
 }
 
@@ -881,12 +1019,15 @@ public struct Design: Codable, Equatable, Sendable {
             || $0.digitizing?.motif.map(Motif.addedInVersionTwenty.contains) == true
             || $0.monogram.map { MonogramOrnament.addedInVersionTwenty.contains($0.ornament) || MonogramBorder.addedInVersionTwenty.contains($0.border) } == true }
     }
-    /// Schema 23 marks projects with groups inside groups, so older versions (which would flatten them, or not keep
-    /// the groups around a group) refuse them instead.
-    public var needsSchemaTwentyThree: Bool { objects.contains { !($0.outerGroups ?? []).isEmpty } }
+    /// Schema 25 marks projects with groups inside groups, so older versions (which would flatten them, or not keep
+    /// the groups around a group) refuse them instead. (Not 23: versions 0.13 and 0.14 already accept 23.)
+    public var needsSchemaTwentyFive: Bool { objects.contains { !($0.outerGroups ?? []).isEmpty } }
     /// Schema 22 marks projects with a fill sewn with hand stitch, so older versions (which would sew it neat)
     /// refuse them instead.
     public var needsSchemaTwentyTwo: Bool { objects.contains { $0.digitizing?.fillHandStitch != nil } }
+    /// Schema 24 marks projects with a bean line that sews its retraced stretches once (redwork), so older versions
+    /// (which would sew them as bean too) refuse them instead. (23 is unused; groups inside groups are 25.)
+    public var needsSchemaTwentyFour: Bool { objects.contains { $0.kind == .run && $0.digitizing?.retraceOnce == true } }
     /// Schema 21 marks projects with a tatami fill on a picture pattern (Diamonds, Hearts…) or a line in one of the
     /// line styles added then (Chain, Feather…), so older versions, which don't know those names, refuse them instead.
     public var needsSchemaTwentyOne: Bool {
@@ -933,7 +1074,7 @@ public struct Design: Codable, Equatable, Sendable {
 
     /// Reject corrupt or unreasonable input before it reaches the renderer or generator.
     public func validate() throws {
-        guard (1...23).contains(schemaVersion) else { throw DesignError.invalid("This project uses an unsupported file version.") }
+        guard (1...25).contains(schemaVersion) else { throw DesignError.invalid("This project uses an unsupported file version.") }
         guard hoop.width.isFinite, hoop.height.isFinite, (1...1000).contains(hoop.width), (1...1000).contains(hoop.height), (hoop.name?.count ?? 0) <= 100 else { throw DesignError.invalid("Hoop dimensions must be between 1 and 1,000 mm.") }
         guard objects.count <= 10_000, Set(objects.map(\.id)).count == objects.count else { throw DesignError.invalid("The object list is invalid or too large.") }
         guard basting.map(Self.bastingMargins.contains) ?? true else { throw DesignError.invalid("The basting box margin must be between 0 and 20 mm.") }
@@ -1021,6 +1162,7 @@ public struct Design: Codable, Equatable, Sendable {
                 // The fill style's own settings: out-of-range values would make the fill engines overflow or run for ages.
                 guard s.radialCenter.map({ $0.finite && abs($0.x) <= 10_000 && abs($0.y) <= 10_000 }) ?? true,
                       s.angleLineCenter.map({ $0.finite && abs($0.x) <= 10_000 && abs($0.y) <= 10_000 }) ?? true,
+                      s.angleLineLength.map({ $0.isFinite && $0 > 0 && $0 <= 30_000 }) ?? true,
                       s.angleLines.map({ lines in lines.count <= 100 && lines.allSatisfy { $0.count == 2 && $0.allSatisfy { $0.finite && abs($0.x) <= 10_000 && abs($0.y) <= 10_000 } } }) ?? true,
                       s.guideLine.map({ line in line.count <= 20_000 && line.allSatisfy { $0.finite && abs($0.x) <= 10_000 && abs($0.y) <= 10_000 } }) ?? true,
                       s.waveHeight.map(DigitizingSettings.waveHeightRange.contains) ?? true,

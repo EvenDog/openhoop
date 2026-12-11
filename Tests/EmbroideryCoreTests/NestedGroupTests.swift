@@ -1,7 +1,7 @@
 // Groups inside groups: grouping whole groups wraps them in a new group around them, so Ungroup takes off one layer
 // at a time and gives the inner groups back. An object's own group (groupID, which lettering, monograms and the like
 // use to find their parts) stays the innermost; the groups around it are its outerGroups. What a click selects and
-// what moves together is the outermost group. A project with groups inside groups is file version 23.
+// what moves together is the outermost group. A project with groups inside groups is file version 25.
 import XCTest
 @testable import EmbroideryCore
 
@@ -24,18 +24,18 @@ final class NestedGroupTests: XCTestCase {
         var design = twoGroups()
         let ids = design.objects.map(\.id), inner = design.objects.map(\.groupID)
         XCTAssertEqual(design.groupMembers(of: ids[0]), [ids[0], ids[1]])
-        XCTAssertFalse(design.needsSchemaTwentyThree, "plain groups are nothing new")
+        XCTAssertFalse(design.needsSchemaTwentyFive, "plain groups are nothing new")
         design.groupObjects(Set(ids))
         XCTAssertEqual(design.groupMembers(of: ids[0]), Set(ids), "a click selects the whole outer group")
         XCTAssertEqual(design.objects.map(\.groupID), inner, "each keeps its own group")
         XCTAssertEqual(Set(design.objects.compactMap(\.topGroup)).count, 1)
-        XCTAssertTrue(design.needsSchemaTwentyThree)
+        XCTAssertTrue(design.needsSchemaTwentyFive)
         XCTAssertEqual(design.groupLevels(of: ids[2]), [Set(ids), [ids[2], ids[3]], [ids[2]]], "outer group, its inner group, the object")
         // Ungroup takes off the outer layer only: the two inner groups come back.
         XCTAssertTrue(design.ungroupObjects([ids[0]]).ungrouped)
         XCTAssertEqual(design.groupMembers(of: ids[0]), [ids[0], ids[1]])
         XCTAssertEqual(design.groupMembers(of: ids[3]), [ids[2], ids[3]])
-        XCTAssertFalse(design.needsSchemaTwentyThree)
+        XCTAssertFalse(design.needsSchemaTwentyFive)
         XCTAssertTrue(design.objects.allSatisfy { $0.outerGroups == nil })
     }
 
@@ -81,11 +81,11 @@ final class NestedGroupTests: XCTestCase {
         XCTAssertTrue(Set(copies.compactMap(\.groupID)).isDisjoint(with: Set(originals.compactMap(\.groupID))))
     }
 
-    func testFileVersion23() throws {
+    func testFileVersion25() throws {
         var design = twoGroups()
         let ids = design.objects.map(\.id)
         design.groupObjects(Set(ids))
-        design.schemaVersion = 23
+        design.schemaVersion = 25
         XCTAssertNoThrow(try design.validate())
         let saved = try JSONDecoder().decode(Design.self, from: JSONEncoder().encode(design))
         XCTAssertEqual(saved.objects.map(\.outerGroups), design.objects.map(\.outerGroups))
