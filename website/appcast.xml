@@ -6,6 +6,30 @@
         <description>New versions of OpenHoop.</description>
         <language>en</language>
         <item>
+            <title>OpenHoop 0.15.0</title>
+            <pubDate>Fri, 11 Dec 2026 23:38:18 GMT</pubDate>
+            <sparkle:version>54</sparkle:version>
+            <sparkle:shortVersionString>0.15.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/EvenDog/openhoop/releases/tag/v0.15.0</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+<p>OpenHoop is a free, open-source embroidery digitizing app for the Mac. It's in active development, and its designs have been sewn on a Brother SE600. Test-sew designs before stitching anything important.</p>
+<h3>New in 0.15.0</h3>
+<h4>Groups inside groups</h4>
+<p>Groups can now hold other groups.</p>
+<ul>
+<li><b>Group</b> (⌘G) with whole groups selected wraps them in a new group, and each one stays a group inside it. Loose objects join the new group directly.</li>
+<li><b>Ungroup</b> takes off one layer at a time, the outermost first, so you get back the groups you started with.</li>
+<li>A <b>click</b> with Select still picks the whole outermost group. It moves together and sews as one run in the sewing order.</li>
+<li>Each <b>Option-click</b> on the same object steps one group further in, down to the object itself. Lettering counts as one object, so stepping in stops at the whole lettering.</li>
+<li>Copy, paste and Duplicate keep the nesting.</li>
+</ul>
+<h4>Files</h4>
+<p>A design with groups inside groups is saved as file version 25, which older versions of OpenHoop can't open. Designs with only plain groups are saved the same as before.</p>
+            ]]></description>
+            <enclosure url="https://github.com/EvenDog/openhoop/releases/download/v0.15.0/OpenHoop-0.15.0.dmg" sparkle:edSignature="wsbXZeAO7yM/vu3z8vBjFKXNmmE/W2FCBrvPLAwz90rxoA7+ZO4GV1UfFhWWOae+Y23b4xjplM44UAZMbn8GDQ==" length="43241517" type="application/octet-stream"/>
+        </item>
+        <item>
             <title>OpenHoop 0.14.0</title>
             <pubDate>Tue, 17 Nov 2026 02:29:26 GMT</pubDate>
             <sparkle:version>53</sparkle:version>
