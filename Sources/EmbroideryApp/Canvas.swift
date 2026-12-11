@@ -1657,6 +1657,8 @@ final class DesignCanvas: NSView {
             // A plain click on what's already selected may switch its handles (decided on mouse up, if it didn't move).
             if state.tool == .select, !adding(event), !single, state.selection.contains(object.id) { clickAgainAt = location }
             if adding(event) { state.select(object.id, extend: true, single: single) }
+            // With Select, each Option-click steps one group further in (groups inside groups), down to the object.
+            else if single && state.tool == .select { state.selectStepping(into: object.id) }
             else if !state.selection.contains(object.id) || single { state.select(object.id, single: single) }
             dragStart = point; dragSnapshot = state.design
         } else if state.tool == .select {
