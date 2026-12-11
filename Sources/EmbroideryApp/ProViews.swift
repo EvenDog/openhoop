@@ -74,7 +74,7 @@ struct PrecisionBar: View {
     private func field(_ label: String, _ value: Double, range: ClosedRange<Double>, length: Bool = false, help: String, commit: @escaping (Double) -> Void) -> some View {
         HStack(spacing: 4) {
             Text(label).font(Theme.body(11)).foregroundStyle(Theme.inkSecondary).fixedSize()   // labels never get squeezed out
-            NumberField(value: value, range: range, unit: length ? preferences.unit : nil, commit: commit, focusCanvas: state.focusCanvas).frame(width: 56, height: 20)
+            NumberWell(field: NumberField(value: value, range: range, unit: length ? preferences.unit : nil, commit: commit, focusCanvas: state.focusCanvas), width: 56)
         }
         .help(help)
     }
@@ -417,7 +417,7 @@ extension InspectorPanel {
         case .stitch:
             if object.stitchEdits != nil { stitchEditNotice(object) }
             if let lettering = object.lettering { letteringEditor(lettering) }
-            if let monogram = object.monogram { monogramSummary(monogram) }
+            if let monogram = object.monogram { monogramEditor(monogram) }
             if let id = object.repeatCopy?.id ?? object.lineRepeat?.id, let spec = state.design.objects.first(where: { $0.lineRepeat?.id == id })?.lineRepeat { proLineRepeat(id, spec) }
             // The tab names the stitches, so their settings only get a heading when lettering, a monogram or copies
             // along a line come first.
@@ -493,14 +493,9 @@ extension InspectorPanel {
             if angled {
                 VStack(spacing: 4) {
                     AngleDial(angle: object.settings.angle) { angle, dragStart in setFillAngle(angle, run: "angle dial \(dragStart.timeIntervalSince1970)") }
-                    HStack(spacing: 1) {
-                        NumberField(value: object.settings.angle, identifier: "fillAngle", range: -180...180, commit: { setFillAngle($0, run: nil) }, focusCanvas: state.focusCanvas, whole: true)
-                            .frame(width: 34, height: 19)
-                        Text("°").font(Theme.body(11, weight: .bold))
-                    }
-                    .padding(.horizontal, 3).padding(.vertical, 1)
-                    .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: 5))
-                    .help("The direction the fill rows run. Type an angle, or drag the dial.")
+                    NumberWell(field: NumberField(value: object.settings.angle, identifier: "fillAngle", range: -180...180, commit: { setFillAngle($0, run: nil) }, focusCanvas: state.focusCanvas, whole: true),
+                               unit: "°", width: 52)
+                        .help("The direction the fill rows run. Type an angle, or drag the dial.")
                 }
                 .padding(7)
             }
@@ -648,8 +643,23 @@ extension InspectorPanel {
         func change(_ title: String, _ body: @escaping (inout LineRepeat) -> Void) { state.edit(title) { $0.setLineRepeat(id, body) } }
         return proSection("Copies along line") {
             number("Copies", value: Double(spec.copies), range: Double(LineRepeat.copyRange.lowerBound)...Double(LineRepeat.copyRange.upperBound), whole: true,
-                   help: "How many copies, spread evenly from one end of the line to the other.") { typed in
-                change("Copies Along Line") { $0.copies = min(LineRepeat.copyRange.upperBound, max(LineRepeat.copyRange.lowerBound, Int(typed.rounded()))) }
+                   help: "How many copies, spread evenly from one end of the line to the other. Moving Spacing sets this to as many as fit.") { typed in
+                change("Copies Along Line") { $0.copies = min(LineRepeat.copyRange.upperBound, max(LineRepeat.copyRange.lowerBound, Int(typed.rounded()))); $0.spacing = nil }
+            }
+            // Spacing: closer copies means more of them along the line, wider means fewer; they still run end to end.
+            // The copies are built again as the slider moves, and one drag (or a run of them) undoes as one step.
+            if let gap = state.design.repeatSpacing(id) {
+                let range = LineRepeat.spacingRange, shown = min(max(spec.spacing ?? gap, range.lowerBound), range.upperBound)
+                HStack {
+                    Text("Spacing").font(Theme.body(11, weight: .regular))
+                    Slider(value: Binding(get: { shown }, set: { value in
+                        let rounded = (value * 2).rounded() / 2   // half-millimeter steps
+                        guard rounded != spec.spacing else { return }
+                        state.edit("Copies Spacing", run: "Copies Spacing \(id)") { $0.setLineRepeat(id) { $0.spacing = rounded } }
+                    }), in: range).controlSize(.small).tint(Theme.accent)
+                    Text("\((gap * 10).rounded() / 10, specifier: "%g") mm").font(Theme.body(11)).monospacedDigit().frame(width: 52, alignment: .trailing)
+                }
+                .help("How far apart the copies are. Closer fits more copies along the line, wider fewer; they still run from one end to the other.")
             }
             toggle("Turn with line", value: spec.turnsWithLine) { on in change(on ? "Turn Copies With Line" : "Keep Copies Upright") { $0.turnsWithLine = on } }
                 .help("On, each copy turns to follow the line where it sits. Off, they all stay upright.")
@@ -901,11 +911,8 @@ extension InspectorPanel {
         let shownUnit = length ? preferences.unit.symbol : unit
         return VStack(alignment: .leading, spacing: 2) {
             Text(title).font(Theme.body(10)).foregroundStyle(Theme.inkSecondary).lineLimit(1).minimumScaleFactor(0.8)
-            HStack(spacing: 3) {
-                NumberField(value: value, identifier: id, range: range, unit: length ? preferences.unit : nil, commit: commit, focusCanvas: state.focusCanvas, whole: whole)
-                    .frame(height: 21)
-                if let shownUnit { Text(shownUnit).font(Theme.body(10)).foregroundStyle(Theme.inkSecondary).fixedSize() }
-            }
+            NumberWell(field: NumberField(value: value, identifier: id, range: range, unit: length ? preferences.unit : nil, commit: commit, focusCanvas: state.focusCanvas, whole: whole),
+                       unit: shownUnit)
         }
         .help(help)
     }

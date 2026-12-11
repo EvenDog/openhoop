@@ -6,6 +6,233 @@
         <description>New versions of OpenHoop.</description>
         <language>en</language>
         <item>
+            <title>OpenHoop 0.14.0</title>
+            <pubDate>Tue, 17 Nov 2026 02:29:26 GMT</pubDate>
+            <sparkle:version>53</sparkle:version>
+            <sparkle:shortVersionString>0.14.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/EvenDog/openhoop/releases/tag/v0.14.0</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+<p>OpenHoop is a free, open-source embroidery digitizing app for the Mac. It's in active development, and its designs have been sewn on a Brother SE600. Test-sew designs before stitching anything important.</p>
+<h3>New in 0.14.0</h3>
+<h4>Monograms are made right on the design</h4>
+<p>The Add Monogram dialog is gone. Monograms are now made and changed in <b>Properties</b>, the same way as lettering, and every choice shows up on the design straight away.</p>
+<ul>
+<li><b>Add Monogram</b> (⌥⇧M) puts a monogram in the middle of the hoop, selects it and puts the cursor in <b>Initials</b>. It uses the choices from your last monogram. The very first one is ABC in Caesarus SC, 30 mm, in a circle.</li>
+<li><b>Properties → Monogram</b> has:</li>
+<li><b>Initials</b> (up to 3 letters): the monogram updates as you type.</li>
+<li><b>Height</b></li>
+<li><b>Font</b>: the same font list as lettering, showing your initials in each font. ↑ ↓ step through them.</li>
+<li><b>Layout</b>, <b>Ornaments</b> and <b>Border</b> as <b>pictures</b> made with your own initials and font, so you can see each choice before you pick it.</li>
+<li><b>Border width</b>, <b>Gap</b> and <b>Break Apart</b>.</li>
+<li>Each change keeps the monogram in the same place, at the same spot in the sewing order, with the same threads. One <b>Undo</b> takes back one change; initials typed in a row, or fonts tried in a row, undo together.</li>
+<li><b>Edit Monogram</b>, or double-clicking a monogram, selects it and puts the cursor in Initials.</li>
+</ul>
+<h4>Dialog previews don't go blank</h4>
+<p>Satin Border, Outlines &amp; Offsets, Appliqué, Laydown, Auto-Digitize and Color Blend keep showing the last preview while the next one is worked out, instead of flashing blank with a spinner after every click. A small spinner shows in the corner only if it takes longer than a quarter of a second. The main button waits until the new preview is ready, so it never uses an old one.</p>
+<h4>Files</h4>
+<p>No change to the file format. Monograms made in older versions open and can be changed in the new panel.</p>
+            ]]></description>
+            <enclosure url="https://github.com/EvenDog/openhoop/releases/download/v0.14.0/OpenHoop-0.14.0.dmg" sparkle:edSignature="KWRKlT2dEz2M0DLbm9y41FmNkQ3kRRnBkAb6DJlg/KPexv+1AZOlBfnGADp4y58rx1bjZPU+y8fhJhqy4eCTBw==" length="43343487" type="application/octet-stream"/>
+        </item>
+        <item>
+            <title>OpenHoop 0.13.6</title>
+            <pubDate>Tue, 10 Nov 2026 22:28:26 GMT</pubDate>
+            <sparkle:version>52</sparkle:version>
+            <sparkle:shortVersionString>0.13.6</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/EvenDog/openhoop/releases/tag/v0.13.6</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+<p>OpenHoop is a free, open-source embroidery digitizing app for the Mac. It's in active development, and its designs have been sewn on a Brother SE600. Test-sew designs before stitching anything important.</p>
+<h3>New in 0.13.6</h3>
+<h4>Straight lines in 15° steps</h4>
+<ul>
+<li>While drawing with a point-by-point tool (Running, Satin, Fill, Hole, Open and Closed Shape, Knife), hold <b>⌘</b> (or <b>⌃ Control</b>): a dashed line from the last point shows where the next click goes, turned to the nearest 15° step (straight across, 15°, 30°, 45°, … straight up), with its angle. Click with the key held to put a corner there.</li>
+<li>The same key snaps the <b>Measure</b> line and <b>Add Stitch Angles</b> lines, both when clicking the second point and when dragging an end.</li>
+<li>Control-click no longer adds a curve point while drawing; secondary-click (two-finger click) and press-and-drag still make curves.</li>
+</ul>
+<h4>Stitch angle line</h4>
+<ul>
+<li>With <b>Edit Nodes</b> (H) on a fill, dragging an end of its stitch angle line now keeps the <b>other end where it is</b>: the line runs from it to the pointer, as long as you drag it, and the stitches turn smoothly to match. It no longer swings around the middle of the shape.</li>
+<li>Hold <b>⌘</b>, <b>⌃</b> or <b>⇧</b> while dragging for 15° steps.</li>
+<li><b>Double-click</b> the line to put it back across the whole shape, through the middle. The angle stays.</li>
+</ul>
+<h4>Line art</h4>
+<ul>
+<li><b>Add Line Art…</b> with <b>Bean (triple)</b> sews the stretches where a drawing goes back over itself once instead of three more times, as Make Redwork does, so they come out about as bold as the rest of the line.</li>
+</ul>
+<h4>Smaller fixes</h4>
+<ul>
+<li>The Basic Shapes tool's hint says 55 shapes (it said 35), and the drawing tools' hints point to <b>Next shape</b> in Properties.</li>
+</ul>
+<h4>Files</h4>
+<p>Bean line art now saves as file version 24, which needs OpenHoop 0.13.0 or later. Where the stitch angle line is drawn is saved too; older versions ignore it, and it never changes the stitches.</p>
+            ]]></description>
+            <enclosure url="https://github.com/EvenDog/openhoop/releases/download/v0.13.6/OpenHoop-0.13.6.dmg" sparkle:edSignature="1a+Y87HBzUCffJiNN9guQE9/PxUaRVY0AiQwfo8YyQkzs7tIgCRngze7HddxqDLwl6ZT5dmmQPXzehiCoRKPAQ==" length="43235019" type="application/octet-stream"/>
+        </item>
+        <item>
+            <title>OpenHoop 0.13.5</title>
+            <pubDate>Tue, 10 Nov 2026 19:52:07 GMT</pubDate>
+            <sparkle:version>51</sparkle:version>
+            <sparkle:shortVersionString>0.13.5</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/EvenDog/openhoop/releases/tag/v0.13.5</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+<p>OpenHoop is a free, open-source embroidery digitizing app for the Mac. It's in active development, and its designs have been sewn on a Brother SE600. Test-sew designs before stitching anything important.</p>
+<h3>New in 0.13.5</h3>
+<h4>Measure: click, move, click</h4>
+<ul>
+<li>The <b>Measure</b> tool (M) now works like the shape tools: click one point, move the pointer, and click the other. While the line follows the pointer, the status bar shows the distance and angle as you move.</li>
+<li>Dragging still works as before.</li>
+<li><b>Esc</b> while the line follows the pointer drops it and keeps Measure on; Esc again goes back to Select.</li>
+</ul>
+<h4>Number fields</h4>
+<ul>
+<li>Number fields sit in soft wells pressed into the panel, with the unit (mm, in, %, °) inside, after the number. A blue ring shows while you type in one.</li>
+<li>Numbers drop trailing zeros: 100, 0.4 and 2.5 instead of 100.00, 0.40 and 2.50. You can still type any decimals.</li>
+<li>The tie stitch count is now a number field like the length beside it (1–3), instead of a pop-up menu.</li>
+<li>This covers every number field: Properties, the Design panel, Settings, My Hoops and the Outlines dialog, in light and dark mode.</li>
+</ul>
+            ]]></description>
+            <enclosure url="https://github.com/EvenDog/openhoop/releases/download/v0.13.5/OpenHoop-0.13.5.dmg" sparkle:edSignature="R9is9xfwJWY95qSDUZYx9yGSiFBIzv2krKBOH/EvmYUwoNitNugRCLRbaLgA3A4ppOtVDUI/X/j0105ImcZ/Ag==" length="44118940" type="application/octet-stream"/>
+        </item>
+        <item>
+            <title>OpenHoop 0.13.4</title>
+            <pubDate>Mon, 09 Nov 2026 22:49:50 GMT</pubDate>
+            <sparkle:version>50</sparkle:version>
+            <sparkle:shortVersionString>0.13.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/EvenDog/openhoop/releases/tag/v0.13.4</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+<p>OpenHoop is a free, open-source embroidery digitizing app for the Mac. It's in active development, and its designs have been sewn on a Brother SE600. Test-sew designs before stitching anything important.</p>
+<h3>New in 0.13.4</h3>
+<h4>Rotate and skew on the canvas</h4>
+<ul>
+<li><b>Rotate:</b> just outside any corner of the selection, the pointer turns into a round arrow. Drag there to turn the selection around its middle; a small cross marks the middle while it turns, and the status line shows the angle. The corner squares still resize.</li>
+<li><b>Skew:</b> click the selection again (without dragging) and the handles on its sides become diamonds. Drag the top or bottom one to lean it sideways, or the left or right one to lean it up and down; the opposite side stays put. Click again for the stretch handles.</li>
+<li>Hold <b>⇧</b> to turn or lean in steps of 15°. Fill rows turn and lean with the shape.</li>
+<li>The pointer shows what a drag will do: ↻ to rotate, diagonal arrows on corners, ↔ and ↕ on sides, ⇄ on skew diamonds.</li>
+</ul>
+<h4>Reference image: rotate, flip, skew and crop</h4>
+<ul>
+<li>With <b>Move &amp; Size Artwork</b> (⌥D), drag just outside a corner of the image to rotate it, and click the image for skew diamonds on its sides, the same as for objects.</li>
+<li>The Reference image panel has <b>Rotate</b> and <b>Skew</b> boxes, buttons that turn the image 90° or flip it, and <b>Straighten</b>, which takes every turn, flip and skew away.</li>
+<li><b>Crop:</b> click Crop and drag a box over the part of the image to keep. The rest is hidden, not thrown away: <b>Uncrop</b> brings it back where it was.</li>
+<li><b>Auto-digitize</b> traces the image the way it sits on the canvas, turned, flipped, skewed or cropped, and its dialog shows it that way.</li>
+</ul>
+<h4>Files</h4>
+<p>A turned, flipped, skewed or cropped reference image shows plain and uncropped in older versions. It never changes the stitches.</p>
+            ]]></description>
+            <enclosure url="https://github.com/EvenDog/openhoop/releases/download/v0.13.4/OpenHoop-0.13.4.dmg" sparkle:edSignature="KlPb1piPeGLxHrVNzTZUk0sP+IlO3x6J+BdmX6T59cPSPqTAvnXjbWlQ/ZCEWswZQB43kmixdQ4nahLoXihICw==" length="43307583" type="application/octet-stream"/>
+        </item>
+        <item>
+            <title>OpenHoop 0.13.3</title>
+            <pubDate>Mon, 09 Nov 2026 17:31:09 GMT</pubDate>
+            <sparkle:version>49</sparkle:version>
+            <sparkle:shortVersionString>0.13.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/EvenDog/openhoop/releases/tag/v0.13.3</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+<p>OpenHoop is a free, open-source embroidery digitizing app for the Mac. It's in active development, and its designs have been sewn on a Brother SE600. Test-sew designs before stitching anything important.</p>
+<h3>New in 0.13.3</h3>
+<h4>Copies Along Line: Spacing</h4>
+<ul>
+<li>A <b>Spacing</b> slider (2–50 mm), under Copies in Properties, sets the copies closer together or further apart. They still run from one end of the line to the other: the line fills with as many copies as fit, and the label shows the real gap.</li>
+<li>Reshape the line and it fills again at the same spacing, so a longer vine gets more leaves.</li>
+<li>Typing a number in <b>Copies</b> goes back to that many. One slider drag undoes as one step.</li>
+</ul>
+<h4>Files</h4>
+<p>Files with a spacing open in older versions with the same copies; they just don't refill when the line is reshaped there.</p>
+            ]]></description>
+            <enclosure url="https://github.com/EvenDog/openhoop/releases/download/v0.13.3/OpenHoop-0.13.3.dmg" sparkle:edSignature="JWc39/0hyZrUrBxy9abajxOvraNtzoNISs0BXA1xhfsX4xb8YtKDd6xIXijV4Cxuhix7y/HLvxpY/tJMdMdCDA==" length="43199139" type="application/octet-stream"/>
+        </item>
+        <item>
+            <title>OpenHoop 0.13.2</title>
+            <pubDate>Mon, 09 Nov 2026 17:07:26 GMT</pubDate>
+            <sparkle:version>48</sparkle:version>
+            <sparkle:shortVersionString>0.13.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/EvenDog/openhoop/releases/tag/v0.13.2</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+<p>OpenHoop is a free, open-source embroidery digitizing app for the Mac. It's in active development, and its designs have been sewn on a Brother SE600. Test-sew designs before stitching anything important.</p>
+<h3>New in 0.13.2</h3>
+<h4>Click, move, click</h4>
+<ul>
+<li><b>Rectangle</b>, <b>Ellipse</b> and <b>Basic Shapes</b> can now be drawn without holding the mouse down: click where the shape starts (an ellipse's center), let go, move the pointer and the shape follows it, then click again to put it down.</li>
+<li>Pressing and dragging still works as before. <b>⌘</b> keeps the shape even and <b>⇧</b> draws it from the center either way.</li>
+<li><b>Esc</b> after the first click cancels the shape; <b>Return</b> puts it down as it is.</li>
+</ul>
+<h4>Files</h4>
+<p>Nothing changes in files: 0.13.2 saves the same files as 0.13.0.</p>
+            ]]></description>
+            <enclosure url="https://github.com/EvenDog/openhoop/releases/download/v0.13.2/OpenHoop-0.13.2.dmg" sparkle:edSignature="0ODt8XTn67qOb+QUT3ecitEeEimYNetRUDLCGgBhyS4ftQZNGXjzIqjfYiVxvcnnjif8i8SroNCkSJPvkHPkDA==" length="43161313" type="application/octet-stream"/>
+        </item>
+        <item>
+            <title>OpenHoop 0.13.1</title>
+            <pubDate>Mon, 09 Nov 2026 16:46:51 GMT</pubDate>
+            <sparkle:version>47</sparkle:version>
+            <sparkle:shortVersionString>0.13.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/EvenDog/openhoop/releases/tag/v0.13.1</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+<p>OpenHoop is a free, open-source embroidery digitizing app for the Mac. It's in active development, and its designs have been sewn on a Brother SE600. Test-sew designs before stitching anything important.</p>
+<h3>New in 0.13.1</h3>
+<h4>Shape tools</h4>
+<ul>
+<li>Picking a closed-shape tool (Closed Shape, Freehand Closed, Rectangle, Ellipse or Basic Shapes) now always starts the next shape at a <b>Tatami</b> fill with no outline, instead of the fill you picked last time. A change you make while the tool is on still lasts until you pick a tool again.</li>
+<li><b>Sew: Fill | Outline | Both</b>, at the top of Next shape's Stitches, makes an outline-only shape one click. The Fill and Outline menus show only for what's on, so they no longer offer None.</li>
+</ul>
+<h4>Files</h4>
+<p>Nothing changes in files: 0.13.1 saves the same files as 0.13.0.</p>
+            ]]></description>
+            <enclosure url="https://github.com/EvenDog/openhoop/releases/download/v0.13.1/OpenHoop-0.13.1.dmg" sparkle:edSignature="2rkRj/JYjXFr/Pe1nCwfQ/6LQbYFzj9NLQv5UuF3GZh6WJCO0eMJxCLOXVeUzssitSMmxh+Cc3Ox2+7z+3g3AQ==" length="43182983" type="application/octet-stream"/>
+        </item>
+        <item>
+            <title>OpenHoop 0.13.0</title>
+            <pubDate>Mon, 09 Nov 2026 16:18:50 GMT</pubDate>
+            <sparkle:version>46</sparkle:version>
+            <sparkle:shortVersionString>0.13.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/EvenDog/openhoop/releases/tag/v0.13.0</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+<p>OpenHoop is a free, open-source embroidery digitizing app for the Mac. It's in active development, and its designs have been sewn on a Brother SE600. Test-sew designs before stitching anything important.</p>
+<h3>New in 0.13.0</h3>
+<h4>Redwork</h4>
+<ul>
+<li><b>Make Redwork</b> (Digitize › Pick &amp; Shape, or the <b>Redwork</b> button in Properties) turns the selected running lines into redwork: one continuous bean-stitch line for every set of lines that touch, going back over a line already sewn instead of trimming. Lines that don't touch anything stay separate, in one group.</li>
+<li>Where the route goes back over a line, it's sewn once instead of three times, so those lines come out nearly as bold as the rest instead of twice as heavy. <b>Sew retraced parts once</b>, under Passes, turns this on or off for any bean line.</li>
+</ul>
+<h4>Hand stitch for fills</h4>
+<ul>
+<li>Fills can now be sewn with <b>Hand stitch</b>: the needle holes inside each row move a little at random, so the rows look sewn by hand. Choose <b>Light</b>, <b>Medium</b> or <b>Strong</b>, and a <b>Variant</b> for a different random pattern. Row ends and underlay stay put.</li>
+</ul>
+<h4>Recognize Objects</h4>
+<ul>
+<li>Satin columns get their own <b>spacing</b>, measured from the stitches, instead of the default.</li>
+<li>Fills get their <b>tatami pattern</b> read from the needle holes.</li>
+<li>Satin rings come back <b>closed</b>, without a notch.</li>
+<li>Hand-stitched fills come back with <b>Hand stitch</b> turned on.</li>
+</ul>
+<h4>Easier to use</h4>
+<ul>
+<li><b>Click and hold</b> a tool button to open its choices, as right-click does.</li>
+<li>Properties offers only the buttons that suit the selection, and a new <b>Join lines</b> button.</li>
+<li>The shape tools offer every line style.</li>
+<li>Every millimeter setting in Properties says <b>mm</b>.</li>
+<li>The Line style and Pattern menus are wide enough for their longest names, and Line style comes first.</li>
+<li>The Hand stitch and Jagged edge settings show only once they're turned on.</li>
+<li><b>Add Line Art…</b> warns when the drawing won't fit the hoop.</li>
+</ul>
+<h4>Fixes</h4>
+<ul>
+<li><b>Contour fill</b> on stars and other pointy shapes now spirals corner to corner, instead of rows cutting across each other at the tips.</li>
+</ul>
+<h4>Files</h4>
+<p>Files saved by 0.13.0 open in 0.12.0 and earlier unless they have a fill sewn with Hand stitch, or a bean line with Sew retraced parts once (which Make Redwork turns on). Those files need 0.13.0.</p>
+            ]]></description>
+            <enclosure url="https://github.com/EvenDog/openhoop/releases/download/v0.13.0/OpenHoop-0.13.0.dmg" sparkle:edSignature="8nXMBpzo49fjghCMNZE62ctvsictVAShPGCjKl05CGRQsyInHTGVeX0AuspVzIbPp1zb1v9a1NP0TFnZsM2uAw==" length="43144343" type="application/octet-stream"/>
+        </item>
+        <item>
             <title>OpenHoop 0.12.0</title>
             <pubDate>Sat, 07 Nov 2026 04:45:59 GMT</pubDate>
             <sparkle:version>45</sparkle:version>

@@ -143,15 +143,15 @@ struct ToolStrip: View {
         case .hole: return ("Hole", "trace inside the fill" + key(.finishPath, "finishes"))
         case .pan: return ("Pan", "drag to move the view")
         case .entryExit: return ("Start & end", "click sets the start · Option-click the end")
-        case .artwork: return ("Move artwork", "drag to move · drag a corner to resize")
+        case .artwork: return ("Move artwork", "drag to move · a corner resizes · just outside one rotates · click to skew")
         case .openShape: return ("Open shape", "click corners, drag for curves" + key(.finishPath, "finishes"))
         case .closedShape: return ("Closed shape", "trace the outline" + key(.finishPath, "finishes"))
         case .freehandOpen: return ("Freehand open", "press and drag · let go to finish")
         case .freehandClosed: return ("Freehand closed", "press and drag · let go to finish")
-        case .ellipse: return ("Ellipse", "drag out from the center · ⌘ for a circle")
-        case .rectangle, .basicShape: return ("Shape", "drag · ⌘ keeps it even · ⇧ from the center")
+        case .ellipse: return ("Ellipse", "click the center, click again (or drag) · ⌘ for a circle")
+        case .rectangle, .basicShape: return ("Shape", "click, click again (or drag) · ⌘ keeps it even · ⇧ from the center")
         case .zoomBox: return ("Zoom box", "drag a box to zoom into · click zooms in 2×")
-        case .measure: return ("Measure", "drag between two points")
+        case .measure: return ("Measure", "drag, or click one point then another")
         case .hooping: return ("Hoopings", "drag one to move it · click to see what it sews")
         case .text: return ("Lettering", "click where it goes, then type in Properties")
         case .knife: return ("Knife", "click points across shapes" + key(.finishPath, "cuts"))
@@ -325,17 +325,31 @@ struct NumberField: NSViewRepresentable {
     var focusCanvas: () -> Void
     /// True for a count (copies, lines, a variant): shown without decimals.
     var whole = false
-    /// The value as the field shows it, with two decimals (in `unit` for a length), or none for a count.
-    var text: String { String(format: whole ? "%.0f" : "%.2f", unit?.shown(value) ?? value) }
+    /// Told true when you click into the field and false when you leave it, so its `NumberWell` can show a ring.
+    var editingChanged: (Bool) -> Void = { _ in }
+    /// The value as the field shows it (in `unit` for a length): at most two decimals and no trailing zeros, so
+    /// 100, 0.4 and 0.65; a count has none.
+    var text: String {
+        let shown = unit?.shown(value) ?? value
+        if whole { return String(format: "%.0f", shown) }
+        var digits = String(format: "%.2f", shown)   // always has a ".", so only decimals are trimmed
+        while digits.hasSuffix("0") { digits.removeLast() }
+        if digits.hasSuffix(".") { digits.removeLast() }
+        return digits == "-0" ? "0" : digits
+    }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
-        let view = NSTextField(string: text)
+        let view = WellTextField(string: text)
         view.identifier = NSUserInterfaceItemIdentifier(identifier)
         view.delegate = context.coordinator; view.alignment = .right; view.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        // No box of its own: the NumberWell around it draws the field.
+        view.isBordered = false; view.isBezeled = false; view.drawsBackground = false; view.focusRingType = .none
+        view.editingChanged = editingChanged
         return view
     }
     func updateNSView(_ view: NSTextField, context: Context) {
         context.coordinator.parent = self
+        (view as? WellTextField)?.editingChanged = editingChanged
         if view.currentEditor() == nil { view.stringValue = text }
     }
     class Coordinator: NSObject, NSTextFieldDelegate {
@@ -369,6 +383,43 @@ struct NumberField: NSViewRepresentable {
             // length (100 mm shows as 3.94 in) never changes the design when you just pass through the field.
             if Double(field.stringValue) != Double(parent.text) { parent.commit(number) }
         }
+    }
+}
+
+/// The text field inside a NumberField. It says when you click into it and when you leave, which a plain
+/// NSTextField doesn't: the typing itself happens in a shared "field editor" that macOS swaps in on click.
+final class WellTextField: NSTextField {
+    var editingChanged: (Bool) -> Void = { _ in }
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { editingChanged(true) }
+        return accepted
+    }
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        editingChanged(false)
+    }
+}
+
+/// A NumberField drawn as a soft dip pressed into the panel (a "well"), with its unit inside after the number.
+/// While you type in it, a denim ring goes round it. `width` nil fills the space it's given.
+struct NumberWell: View {
+    let field: NumberField
+    var unit: String? = nil
+    var width: CGFloat? = nil
+    @State private var editing = false
+    var body: some View {
+        var field = field   // a copy, to hook up the ring
+        field.editingChanged = { editing = $0 }
+        return HStack(spacing: unit == "°" ? 0 : 3) {   // degrees sit right against the number: 45°
+            field
+            if let unit { Text(unit).font(Theme.body(10)).foregroundStyle(Theme.inkSecondary).fixedSize() }
+        }
+        .padding(.horizontal, 7)
+        .frame(width: width, height: 24)
+        // `.inner` shadow draws inside the shape's edge, which is what makes it look pressed in.
+        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.well.shadow(.inner(color: Theme.wellShadow, radius: 1.5, y: 1))))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.accent, lineWidth: 2).opacity(editing ? 1 : 0))
     }
 }
 
@@ -432,13 +483,6 @@ struct InspectorPanel: View {
         state.edit("Fabric Type") { design in design.fabricType = fabric; if updateShapes { changed = design.applyFabricToAll() } }
         state.status = "Fabric: \(fabric.title)." + (updateShapes ? " Updated \(changed) shape\(changed == 1 ? "" : "s")." : " New shapes will use its settings.")
         pendingFabric = nil
-    }
-    /// For a monogram's parts: what it is, and a button to change it.
-    func monogramSummary(_ monogram: MonogramSpec) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label { Text("Monogram “\(monogram.initials)”") } icon: { Image.symbol(CommandID.addMonogram.symbol, size: 13) }.font(Theme.body(13, weight: .semibold)).lineLimit(1)
-            Button("Edit monogram…") { AppDelegate.shared.perform(.editMonogram) }.buttonStyle(ThemedButtonStyle()).help(preferences.hint(.editMonogram))
-        }
     }
     /// True when the selection is exactly one piece of lettering (all its letters): Properties then shows it as one
     /// object, not as a group of shapes.
@@ -535,16 +579,18 @@ struct InspectorPanel: View {
     /// The tie stitch count menu and length field.
     private var tieStitchControls: some View {
         HStack {
-            Picker("Tie stitches", selection: Binding(get: { state.design.tieCount ?? Design.defaultTieCount },
-                                                      set: { count in state.edit("Tie Stitches") { $0.tieCount = count == Design.defaultTieCount ? nil : count } })) {
-                ForEach(Array(Design.tieCounts), id: \.self) { Text("\($0)").tag($0) }
-            }
-            .labelsHidden().fixedSize()
+            NumberWell(field: NumberField(value: Double(state.design.tieCount ?? Design.defaultTieCount),
+                                          range: Double(Design.tieCounts.lowerBound)...Double(Design.tieCounts.upperBound),
+                                          commit: { typed in
+                                              let count = Int(typed.rounded())
+                                              state.edit("Tie Stitches") { $0.tieCount = count == Design.defaultTieCount ? nil : count }
+                                          },
+                                          focusCanvas: state.focusCanvas, whole: true), width: 36)
             Text("×").font(Theme.body(11)).foregroundStyle(Theme.inkSecondary)
-            NumberField(value: state.design.tieLength ?? Design.defaultTieLength, range: Design.tieLengths, unit: preferences.unit,
-                        commit: { value in state.edit("Tie Stitch Length") { $0.tieLength = value == Design.defaultTieLength ? nil : value } },
-                        focusCanvas: state.focusCanvas).frame(width: 60, height: 21)
-            Text(preferences.unit.symbol).font(Theme.body(10)).foregroundStyle(Theme.inkSecondary).fixedSize().frame(width: 18, alignment: .leading)
+            NumberWell(field: NumberField(value: state.design.tieLength ?? Design.defaultTieLength, range: Design.tieLengths, unit: preferences.unit,
+                                          commit: { value in state.edit("Tie Stitch Length") { $0.tieLength = value == Design.defaultTieLength ? nil : value } },
+                                          focusCanvas: state.focusCanvas),
+                       unit: preferences.unit.symbol, width: 80)
         }.fixedSize()
     }
     /// The Trim (after) menu: Off, Always, or When far (showing the design's trim distance), for every selected object.
@@ -581,12 +627,53 @@ struct InspectorPanel: View {
             number("Width", value: artwork.width, range: 0.1...1000, length: true, help: "The reference image's width; its height follows.") { value in state.edit("Scale Artwork") { design in design.artwork?.width = value; design.artwork?.height = artwork.height * value / artwork.width } }
             number("Center X", value: artwork.center.x, range: -1000...1000, length: true, help: "Where the image's center sits, right of the hoop's center (left is negative).") { value in state.edit("Move Artwork") { $0.artwork?.center.x = value } }
             number("Center Y", value: artwork.center.y, range: -1000...1000, length: true, help: "Where the image's center sits, above the hoop's center (below is negative).") { value in state.edit("Move Artwork") { $0.artwork?.center.y = value } }
+            number("Rotate", value: 0, range: -360...360, unit: "°", help: "Type an angle and press Return to turn the image by it (positive turns counterclockwise). Or, with Move & size on canvas, drag from just outside a corner of the image.") { value in changeArtwork("Rotate Artwork") { $0.rotated(by: value) } }
+            number("Skew", value: 0, range: -60...60, unit: "°", help: "Type an angle and press Return to lean the image sideways by it (positive leans the top to the right). Or, with Move & size on canvas, click the image and drag a diamond on a side.") { value in changeArtwork("Skew Artwork") { $0.skewed(by: value) } }
+            HStack(spacing: 0) {
+                artworkButton("rotate.left", "Turn the image 90° counterclockwise") { changeArtwork("Rotate Artwork") { $0.rotated(by: 90) } }
+                artworkButton("rotate.right", "Turn the image 90° clockwise") { changeArtwork("Rotate Artwork") { $0.rotated(by: -90) } }
+                artworkButton("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip the image left to right") { changeArtwork("Flip Artwork") { $0.flipped(horizontally: true) } }
+                artworkButton("arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip the image top to bottom") { changeArtwork("Flip Artwork") { $0.flipped(horizontally: false) } }
+                Spacer(minLength: 4)
+                Button("Crop") { cropArtwork() }.buttonStyle(ThemedButtonStyle(prominent: state.croppingArtwork))
+                    .help("Drag a box over the part of the image to keep; the rest is hidden, not thrown away (Esc cancels)")
+            }
+            if artwork.crop != nil || artwork.isTransformed { HStack {
+                if artwork.crop != nil {
+                    Button("Uncrop") { changeArtwork("Uncrop Artwork") { $0.uncropped } }.buttonStyle(ThemedButtonStyle())
+                        .help("Show the whole image again, at the same scale, with the part you kept where it is")
+                }
+                if artwork.isTransformed {
+                    Button("Straighten") { changeArtwork("Straighten Artwork") { $0.straightened } }.buttonStyle(ThemedButtonStyle())
+                        .help("Take away every turn, flip and skew: the image goes back to level and the right way round, at the same size and place")
+                }
+            } }
             toggle("Show reference", value: artwork.visible) { _ in AppDelegate.shared.perform(.artwork) }.help(preferences.hint(.artwork))
             Button { AppDelegate.shared.perform(.autoDigitize) } label: { Label("Auto-digitize…", systemImage: "wand.and.rays") }.buttonStyle(ThemedButtonStyle()).help(preferences.hint(.autoDigitize))
         } else {
             Text("No reference image").font(Theme.heading(16))
             Button { AppDelegate.shared.perform(.importImage) } label: { Label("Import artwork…", systemImage: "photo.badge.plus") }.buttonStyle(ThemedButtonStyle()).help(preferences.hint(.importImage))
         }
+    }
+    /// Changes the reference image with `change`, as one undoable step. A change that changes nothing (a 0° turn) is
+    /// skipped, so it leaves nothing to undo.
+    private func changeArtwork(_ action: String, _ change: @escaping (Artwork) -> Artwork) {
+        guard let artwork = state.design.artwork, change(artwork) != artwork else { return }
+        state.edit(action) { $0.artwork = change(artwork) }
+    }
+    /// Starts cropping: Move & Size Artwork comes on (if it isn't already) and the next box dragged over the image is
+    /// what's kept. Clicking Crop again while cropping stops.
+    private func cropArtwork() {
+        if state.croppingArtwork { state.croppingArtwork = false; state.status = "Crop cancelled."; return }
+        if state.tool != .artwork { AppDelegate.shared.perform(.artworkTool) }
+        guard state.tool == .artwork else { return }   // the image is hidden: perform said so
+        state.croppingArtwork = true
+        state.status = "Crop · Drag a box over the part of the image to keep · Esc cancels"
+    }
+    /// A small icon button for turning or flipping the reference image.
+    private func artworkButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 12)).frame(width: 26, height: 22).contentShape(Rectangle()) }
+            .buttonStyle(.plain).foregroundStyle(Theme.ink).help(help).accessibilityLabel(help)
     }
     /// The artwork's opacity as a slider with a % readout. The image fades live while it's dragged; letting go saves
     /// it as one undoable step.
@@ -643,13 +730,16 @@ struct InspectorPanel: View {
                 Button("Sew in click order") { AppDelegate.shared.perform(.sequenceBySelection) }
                     .help("Sequence by Selection Order: these objects sew one after another in the order you clicked them.")
                 // Only the buttons that would do something to this selection: Weld and Remove overlaps for fills,
-                // Join lines for lines or satin columns.
+                // Join lines for lines or satin columns, Redwork for running lines.
                 if state.design.canWeld(state.selection) {
                     Button("Weld") { AppDelegate.shared.perform(.weldObjects) }
                         .help("Merge these shapes into one fill, with the settings of the topmost (the one sewn last).")
                 }
                 if state.design.canJoinLines(state.selection) {
                     Button("Join lines") { AppDelegate.shared.perform(.joinLines) }.help(preferences.hint(.joinLines))
+                }
+                if state.design.canMakeRedwork(state.selection) {
+                    Button("Redwork") { AppDelegate.shared.perform(.redwork) }.help(preferences.hint(.redwork))
                 }
                 Button("Branch") { AppDelegate.shared.perform(.branching) }
                     .help("Branching: sew these one after another in one thread, travelling inside them instead of trimming.")
@@ -717,9 +807,9 @@ struct InspectorPanel: View {
         return HStack(spacing: 6) {
             Text(title).font(Theme.body(11, weight: .regular)); Spacer()
             Text("X").font(Theme.body(10)).foregroundStyle(Theme.inkSecondary)
-            NumberField(value: point.x, range: -1000...1000, unit: preferences.unit, commit: { commit(Point($0, point.y)) }, focusCanvas: state.focusCanvas).frame(width: 60, height: 21)
+            NumberWell(field: NumberField(value: point.x, range: -1000...1000, unit: preferences.unit, commit: { commit(Point($0, point.y)) }, focusCanvas: state.focusCanvas), width: 60)
             Text("Y").font(Theme.body(10)).foregroundStyle(Theme.inkSecondary)
-            NumberField(value: point.y, range: -1000...1000, unit: preferences.unit, commit: { commit(Point(point.x, $0)) }, focusCanvas: state.focusCanvas).frame(width: 60, height: 21)
+            NumberWell(field: NumberField(value: point.y, range: -1000...1000, unit: preferences.unit, commit: { commit(Point(point.x, $0)) }, focusCanvas: state.focusCanvas), width: 60)
             Text(preferences.unit.symbol).font(Theme.body(10)).foregroundStyle(Theme.inkSecondary)
         }
         .help("\(title) point, from the hoop's center")
@@ -859,11 +949,16 @@ struct InspectorPanel: View {
             }
         }
     }
-    /// Running stitch passes: Single, or bean stitch sewing each stitch 3 or 5 times.
-    func runPasses(_ object: RunObject) -> some View {
+    /// Running stitch passes: Single, or bean stitch sewing each stitch 3 or 5 times. A bean line also offers sewing
+    /// the stretches it goes back over once (redwork), and shows it ticked on lines Make Redwork made.
+    @ViewBuilder func runPasses(_ object: RunObject) -> some View {
         choice("Passes", selection: Binding(get: { object.settings.runPasses ?? 1 }, set: { value in settings(.run, "Running Passes") { $0.runPasses = value == 1 ? nil : value } }),
                options: [("Single", 1), ("Bean ×3", 3), ("Bean ×5", 5)],
                help: "How many times each stitch is sewn. Bean stitch (3 or 5) goes forward, back and forward again for a bold line.")
+        if (object.settings.runPasses ?? 1) > 1 {
+            toggle("Sew retraced parts once", value: object.settings.retraceOnce == true) { on in settings(.run, on ? "Sew Retraced Parts Once" : "Bean Retraced Parts") { $0.retraceOnce = on ? true : nil } }
+                .help("Where the line goes back over a stretch it has already sewn, sew it once, not as bean again, so it isn't twice as heavy")
+        }
     }
     /// A setting picked from a few options: its name with the options as buttons beside it; in a panel too narrow for
     /// both, the buttons on their own line under the name; and if even they don't fit, a menu beside the name.
@@ -890,8 +985,8 @@ struct InspectorPanel: View {
     @ViewBuilder func number(_ title: String, value: Double, id: String = "", range: ClosedRange<Double>, length: Bool = false, unit: String? = nil, whole: Bool = false, help: String? = nil, commit: @escaping (Double) -> Void) -> some View {
         HStack {
             Text(title).font(Theme.body(11, weight: .regular)); Spacer()
-            NumberField(value: value, identifier: id, range: range, unit: length ? preferences.unit : nil, commit: commit, focusCanvas: state.focusCanvas, whole: whole).frame(width: 84, height: 21)
-            if let label = length ? preferences.unit.symbol : unit { Text(label).font(Theme.body(10)).foregroundStyle(Theme.inkSecondary).fixedSize().frame(width: 18, alignment: .leading) }
+            NumberWell(field: NumberField(value: value, identifier: id, range: range, unit: length ? preferences.unit : nil, commit: commit, focusCanvas: state.focusCanvas, whole: whole),
+                       unit: length ? preferences.unit.symbol : unit, width: 104)
         }
         .help(help ?? "")
     }
